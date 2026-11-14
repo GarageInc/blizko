@@ -23,7 +23,6 @@ export default function ExampleProfileDetails({ entry, profile, lang, t, onCreat
                 <div><strong>{new Intl.NumberFormat(lang, { style: "currency", currency: "RUB", maximumFractionDigits: 0 }).format(profile.priceFrom)}</strong><span>{t.from} · {e.badge}</span></div>
                 <div><strong>{entry.works.length}</strong><span>{e.works}</span></div>
             </div>
-            <p className="field-help">{e.generated}</p>
             <h3>{e.works}</h3>
             <ul className="public-work-list">
                 {entry.works.map((work) => <li key={work.id}><Icon name="pin" size={18} /><div><strong>{t[profile.category]}</strong><span>{e.badge} · {e.area}</span></div></li>)}
