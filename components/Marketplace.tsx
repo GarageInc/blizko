@@ -1931,18 +1931,20 @@ export default function Marketplace() {
                         selectedProfile &&
                         !selectedProfile.anonymous && (
                             <div className="profile-detail">
-                                <button
-                                    className="text-button share-profile"
-                                    onClick={() =>
-                                        void shareLink(
-                                            "pro",
-                                            selectedProfile.id,
-                                        )
-                                    }
-                                >
-                                    <Icon name="send" size={16} />
-                                    {u.share}
-                                </button>
+                                {!demo && (
+                                    <button
+                                        className="text-button share-profile"
+                                        onClick={() =>
+                                            void shareLink(
+                                                "pro",
+                                                selectedProfile.id,
+                                            )
+                                        }
+                                    >
+                                        <Icon name="send" size={16} />
+                                        {u.share}
+                                    </button>
+                                )}
                                 <div className="profile-top">
                                     <Avatar profile={selectedProfile} />
                                     <div>
