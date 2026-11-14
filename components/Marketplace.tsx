@@ -623,6 +623,8 @@ export default function Marketplace() {
         }
     }
     function locate(closeAfter = true) {
+        // An early manual click also counts as this tab's entry attempt.
+        entryLocator.current.request(() => window.sessionStorage, () => {});
         const current = locationGate.current.begin();
         const start = routeRef.current;
         requestApproximateLocation(

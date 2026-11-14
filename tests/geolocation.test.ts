@@ -52,6 +52,17 @@ test("coordinates are rounded before they reach map, URL or API, including zero"
     assert.deepEqual(points[1], [0, 0]);
 });
 
+test("an early manual attempt prevents a second automatic request after identity loads", () => {
+    const locator = createEntryLocator();
+    const browser = browserLocation();
+    locator.request(() => undefined, () => {});
+    requestApproximateLocation(browser.geo, () => {}, () => {});
+    locator.request(() => undefined, () => {
+        requestApproximateLocation(browser.geo, () => {}, () => {});
+    });
+    assert.equal(browser.calls(), 1);
+});
+
 test("denied entry does not loop; a manual request can retry", () => {
     const browser = browserLocation();
     const locator = createEntryLocator();
