@@ -4546,3 +4546,151 @@ footer > span {
     content-visibility: auto;
     contain-intrinsic-size: auto 220px;
 }
+.filter-short {
+    display: none;
+}
+.map-empty-state {
+    position: absolute;
+    z-index: 460;
+    top: 145px;
+    left: 24px;
+    right: 75px;
+    max-width: 350px;
+    border: 1px solid #d7e1c9;
+    background: #fffffff0;
+    backdrop-filter: blur(10px);
+    border-radius: 14px;
+    padding: 19px;
+    box-shadow: 0 8px 24px #273d300b;
+}
+.map-empty-state strong {
+    font-size: 17px;
+    font-weight: 550;
+}
+.map-empty-state p {
+    font-size: 13px;
+    color: #62744f;
+    line-height: 1.8;
+    margin: 10px 0;
+}
+.map-empty-state button {
+    font-size: 12px;
+}
+@media (max-width: 700px) {
+    .hero {
+        padding: 12px 0 !important;
+    }
+    .hero h1 {
+        font-size: 26px !important;
+    }
+    .hero-subtitle {
+        display: none;
+    }
+    .search-and-create {
+        display: block;
+    }
+    .create-task-button {
+        position: fixed;
+        right: 16px;
+        bottom: calc(94px + env(safe-area-inset-bottom));
+        z-index: 485;
+        width: auto;
+        min-height: 48px;
+        border-radius: 14px;
+        box-shadow: 0 5px 22px #273d3028;
+        gap: 9px;
+        padding: 11px 15px;
+    }
+    .create-task-button > span:nth-child(2) {
+        display: block;
+        flex: initial;
+    }
+    .create-task-button small {
+        display: none;
+    }
+    .create-task-button > svg {
+        display: none;
+    }
+    .create-task-button strong {
+        font-size: 14px;
+    }
+    .category-row {
+        padding: 8px 0;
+    }
+    .guest-access-note {
+        padding: 9px 11px;
+        margin-top: 10px;
+    }
+    .guest-access-note strong {
+        display: none;
+    }
+    .guest-access-note span {
+        font-size: 11px;
+        margin-top: 0;
+        line-height: 1.7;
+    }
+    .guest-access-note .text-button {
+        display: none;
+    }
+    .results-toolbar {
+        padding-top: 4px;
+        padding-bottom: 4px;
+    }
+    .toggle-filters {
+        flex-wrap: nowrap;
+        gap: 9px;
+        font-size: 11px;
+        width: 100%;
+        justify-content: space-between;
+    }
+    .work-filter {
+        font-size: 11px;
+        gap: 5px;
+    }
+    .work-filter > svg {
+        width: 15px;
+    }
+    .filter-long {
+        display: none;
+    }
+    .filter-short {
+        display: inline;
+    }
+    .data-mode {
+        display: none;
+    }
+    .is-demo .data-mode {
+        display: flex;
+    }
+    .switch-label {
+        gap: 6px;
+    }
+    .mobile-map-toggle {
+        margin: 5px 0 12px;
+    }
+    .map-shell,
+    .map-skeleton {
+        height: 65svh;
+        min-height: 390px;
+    }
+    .map-empty-state {
+        top: 128px;
+        left: 14px;
+        right: 60px;
+        max-width: 300px;
+        padding: 15px;
+    }
+    .map-empty-state strong {
+        font-size: 16px;
+    }
+    .map-empty-state p {
+        font-size: 12px;
+        margin: 8px 0;
+    }
+    .map-empty-state button {
+        font-size: 12px;
+    }
+    .map-key {
+        bottom: 85px;
+    }
+}
