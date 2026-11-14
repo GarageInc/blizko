@@ -12,8 +12,8 @@
 
 - Connect a payment processor and verified idempotent webhook only for promotion and extra daily replies. There is no fake purchase or client-side grant. Keep organic distance/review ranking independent of promotion.
 - Photos/portfolio uploads, task scheduling, notifications, editing and reopening tasks, explicit service radius and geocoded address search. Pilot currently uses approximate selected area and an optional budget.
-- Pro-specific task invitations. The profile CTA currently creates a public task; it does not silently invite or notify the viewed professional.
-- Pagination, viewport queries/clustering and richer geographical matching once the bounded pilot exceeds the current response limits (200 professionals / 100 tasks / 100 reviews / 300 messages). Current finder uses a 30 km radius and straight-line distance; no routing or live tracking.
+- Push or agreed opt-in delivery for direct invitations. Private task invitations and their participant-only feed are implemented; currently updates refresh only on an active screen.
+- Pagination, viewport queries/clustering and richer geographical matching once the bounded pilot exceeds the current response limits (200 professionals / 100 tasks / 100 reviews / 300 messages). Current finder filters by spherical radius and sorts before the server limit; it still needs pagination and map viewport clustering at scale. No routing or live tracking.
 - Bid editing and optional withdrawal without quota refunds. Current resubmission is idempotent and returns the existing offer.
 - Measure suitable-response rate, time to agreement, confirmed completion rate, repeat users, and actual travel/acquisition savings. Do not infer savings from registrations alone.
 

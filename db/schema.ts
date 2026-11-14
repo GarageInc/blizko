@@ -20,11 +20,11 @@ export const profiles = sqliteTable("profiles", {
     available: integer("available").notNull().default(1), hidden: integer("hidden").notNull().default(0),
 }, t => [index("profile_search").on(t.hidden, t.category, t.lat, t.lng), check("profile_price", sql`${t.priceFrom} >= 0`)]);
 export const tasks = sqliteTable("tasks", {
-    id: text("id").primaryKey(), customerId: text("customer_id").notNull().references(() => users.id), proId: text("pro_id").references(() => users.id),
+    id: text("id").primaryKey(), customerId: text("customer_id").notNull().references(() => users.id), proId: text("pro_id").references(() => users.id), invitedProId: text("invited_pro_id").references(() => users.id),
     title: text("title").notNull(), description: text("description").notNull(), category: text("category").notNull(),
     lat: real("lat").notNull(), lng: real("lng").notNull(), area: text("area").notNull(), budget: real("budget"),
     status: text("status").notNull().default("open"), createdAt: text("created_at").notNull(), hidden: integer("hidden").notNull().default(0), disputeReason: text("dispute_reason"), completedAt: text("completed_at"), shareLocation: integer("share_location").notNull().default(0),
-}, t => [index("task_search").on(t.hidden, t.status, t.category), index("task_customer").on(t.customerId), index("task_pro").on(t.proId)]);
+}, t => [index("task_search").on(t.hidden, t.status, t.category), index("task_customer").on(t.customerId), index("task_pro").on(t.proId), index("task_invited_pro").on(t.invitedProId, t.status)]);
 export const bids = sqliteTable("bids", {
     id: text("id").primaryKey(), taskId: text("task_id").notNull().references(() => tasks.id), proId: text("pro_id").notNull().references(() => users.id),
     price: real("price"), message: text("message").notNull(), createdAt: text("created_at").notNull(), createdDay: text("created_day").notNull(),

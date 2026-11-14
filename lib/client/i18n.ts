@@ -2,6 +2,8 @@ export type Lang = "ru" | "en" | "de";
 const ru = {
     brand: "близко",
     admin: "Оператор",
+    invitationError:
+        "Мастер сейчас недоступен. Выберите другого или опубликуйте общее задание.",
     searchPoint: "Точка поиска",
     mobileNavigation: "Основная навигация",
     locationUpdated: "Точка профиля обновлена. Проверьте название района.",
@@ -222,6 +224,8 @@ type Dictionary = { [K in keyof typeof ru]: string };
 const en: Dictionary = {
     brand: "blizko",
     admin: "Operator",
+    invitationError:
+        "This professional is unavailable. Choose another or post a public task.",
     searchPoint: "Search point",
     mobileNavigation: "Main navigation",
     locationUpdated: "Profile location updated. Check the area name.",
@@ -441,6 +445,8 @@ const de: Dictionary = {
     ...en,
     brand: "blizko",
     admin: "Moderation",
+    invitationError:
+        "Dieser Profi ist nicht verfügbar. Wählen Sie einen anderen oder erstellen Sie einen öffentlichen Auftrag.",
     searchPoint: "Suchpunkt",
     mobileNavigation: "Hauptnavigation",
     locationUpdated: "Profilstandort aktualisiert. Bitte Gebietsname prüfen.",
@@ -669,6 +675,7 @@ export function detectLanguage(): Lang {
     return "en";
 }
 export function errorText(code: string, t: Text): string {
+    if (/INVITATION/.test(code)) return t.invitationError;
     if (/BID_LIMIT|BID_QUOTA/.test(code)) return t.limit;
     if (/UNAUTHORIZED|AUTH_REQUIRED/.test(code)) return t.unauthorized;
     if (/PROFILE_REQUIRED/.test(code)) return t.profileSetup;

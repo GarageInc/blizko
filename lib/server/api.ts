@@ -2,26 +2,36 @@ import type { Bid, Message, Profile, Review, Task, User } from "./contracts.ts";
 import { ApiError, approximateLocation, assertSameOrigin, categoryField, cookie, database, hash, isLocalDevelopment, json, numberField, readBody, readCookie, textField } from "./core.ts";
 import { createSession, currentUser, providers, upsertIdentity } from "./auth.ts";
 
-const taskColumns = "t.id,t.customer_id AS customerId,t.pro_id AS proId,t.title,t.description,t.category,t.lat,t.lng,t.area,t.budget,t.status,t.created_at AS createdAt";
-const profileColumns = `p.id,p.id AS userId,u.name,p.category,p.bio,p.price_from AS priceFrom,p.lat,p.lng,p.area,p.available,u.avatar_url AS avatarUrl,
+const taskColumns = "t.id,t.customer_id AS customerId,t.pro_id AS proId,t.invited_pro_id AS invitedProId,t.title,t.description,t.category,t.lat,t.lng,t.area,t.budget,t.status,t.created_at AS createdAt";
+const profilePublicColumns = `p.id,p.category,p.price_from AS priceFrom,p.lat,p.lng,p.available,
     COALESCE((SELECT AVG(rating) FROM reviews WHERE pro_id=p.id AND hidden=0),0) AS rating,
     (SELECT COUNT(*) FROM reviews WHERE pro_id=p.id AND hidden=0) AS reviewCount,
     (SELECT COUNT(*) FROM tasks WHERE pro_id=p.id AND status='completed' AND hidden=0) AS completedCount,
     COALESCE((SELECT promoted FROM entitlements WHERE user_id=p.id AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')),0) AS promoted`;
+const profileColumns = `${profilePublicColumns},p.id AS userId,u.name,p.bio,p.area,u.avatar_url AS avatarUrl`;
+const anonymousProfileColumns = `${profilePublicColumns},'' AS userId,'' AS name,'' AS bio,'' AS area,NULL AS avatarUrl`;
+const serviceAliases = {
+    plumbing: ["plumbing", "plumber", "сантехника", "сантехник", "кран", "труба", "трубы", "водопровод", "sanitär", "sanitaer", "installateur", "wasser"],
+    electrical: ["electrical", "electrician", "electric", "электрика", "электрик", "розетка", "проводка", "elektriker", "elektrik", "strom"],
+    handyman: ["handyman", "repair", "мелкий ремонт", "ремонт", "мастер на час", "сборка мебели", "handwerker", "reparatur", "möbel", "moebel"],
+} as const;
+function matchingServiceCategories(query: string): string[] {
+    const normalized = query.toLocaleLowerCase().trim();
+    return Object.entries(serviceAliases).filter(([, aliases]) => aliases.some(alias => alias.includes(normalized) || normalized.includes(alias))).map(([category]) => category);
+}
 function requireUser(user: User | null): User { if (!user) throw new ApiError("AUTH_REQUIRED", 401); return user; }
-function profileResult(profile: Profile): Profile { return { ...profile, available: Boolean(profile.available), promoted: Boolean(profile.promoted), rating: Math.round(profile.rating * 10) / 10 }; }
+function profileResult(profile: Profile, anonymous = false): Profile {
+    return { ...profile, available: Boolean(profile.available), promoted: Boolean(profile.promoted), rating: Math.round(profile.rating * 10) / 10, anonymous,
+        ...(profile.distanceKm === undefined ? {} : { distanceKm: Math.round(profile.distanceKm * 10) / 10 }),
+        ...(profile.hidden === undefined ? {} : { hidden: Boolean(profile.hidden) }) };
+}
 function participant(task: Task, user: User | null) { return Boolean(user && (task.customerId === user.id || task.proId === user.id)); }
-async function loadTask(db: D1Database, id: string): Promise<Task> {
+async function loadTask(db: D1Database, id: string, viewer: User | null): Promise<Task> {
     const task = await db.prepare(`SELECT ${taskColumns} FROM tasks t WHERE t.id=? AND t.hidden=0`).bind(id).first<Task>();
-    if (!task) throw new ApiError("NOT_FOUND", 404);
+    if (!task || (task.invitedProId && (!viewer || (task.customerId !== viewer.id && task.invitedProId !== viewer.id)))) throw new ApiError("NOT_FOUND", 404);
     return task;
 }
 function price(value: unknown): number | null { return value === undefined || value === null ? null : numberField(value, 0, 10_000_000); }
-function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number) {
-    const radians = Math.PI / 180;
-    const a = Math.sin((lat2 - lat1) * radians / 2) ** 2 + Math.cos(lat1 * radians) * Math.cos(lat2 * radians) * Math.sin((lng2 - lng1) * radians / 2) ** 2;
-    return Math.round(6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a))) * 10) / 10;
-}
 async function bidUsage(db: D1Database, userId: string) {
     const now = new Date().toISOString();
     const row = await db.prepare(`SELECT (SELECT COUNT(*) FROM bids WHERE pro_id=? AND created_day=?) AS bidsToday,
@@ -52,27 +62,62 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     if (path === "me" && method === "GET") return json({ user, ...(user ? await bidUsage(db, user.id) : { bidsToday: 0, dailyBidLimit: 10 }), isAdmin: Boolean(user && env.ADMIN_USER_IDS?.split(",").map(s => s.trim()).includes(user.id)), resetsAt: `${new Date(Date.now() + 86400_000).toISOString().slice(0, 10)}T00:00:00.000Z` });
     if (path === "profiles" && method === "GET") {
         const where = ["p.hidden=0"]; const bindings: (string | number)[] = [];
+        if (url.searchParams.get("profileId")) { where.push("p.id=?"); bindings.push(textField(url.searchParams.get("profileId"), 100)); }
         if (url.searchParams.get("category")) { where.push("p.category=?"); bindings.push(categoryField(url.searchParams.get("category"))); }
-        if (url.searchParams.get("q")) { where.push("(u.name LIKE ? ESCAPE '\\' OR p.bio LIKE ? ESCAPE '\\' OR p.area LIKE ? ESCAPE '\\')"); const query = `%${textField(url.searchParams.get("q"), 100).replace(/[\\%_]/g, "\\$&")}%`; bindings.push(query, query, query); }
-        if (url.searchParams.get("available") === "true") where.push("p.available=1");
-        let location: { lat: number; lng: number } | null = null;
-        if (url.searchParams.has("lat") && url.searchParams.has("lng")) {
-            location = approximateLocation(Number(url.searchParams.get("lat")), Number(url.searchParams.get("lng")));
-            where.push("p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ?"); bindings.push(location.lat - 2, location.lat + 2, location.lng - 4, location.lng + 4);
+        if (url.searchParams.get("q")) {
+            const query = textField(url.searchParams.get("q"), 100);
+            const matches = matchingServiceCategories(query);
+            const categoryCondition = matches.length ? `p.category IN (${matches.map(() => "?").join(",")})` : "0=1";
+            if (user) {
+                const like = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
+                where.push(`(u.name LIKE ? ESCAPE '\\' OR p.bio LIKE ? ESCAPE '\\' OR p.area LIKE ? ESCAPE '\\' OR ${categoryCondition})`);
+                bindings.push(like, like, like, ...matches);
+            } else {
+                // Guest search never reads personal text, so a name/contact query cannot reveal its presence.
+                where.push(categoryCondition); bindings.push(...matches);
+            }
         }
-        const result = await db.prepare(`SELECT ${profileColumns} FROM profiles p JOIN users u ON u.id=p.id WHERE ${where.join(" AND ")} ORDER BY rating DESC,reviewCount DESC,p.id LIMIT 200`).bind(...bindings).all<Profile>();
-        const profiles = result.results.map(p => ({ ...profileResult(p), ...(location ? { distanceKm: distanceKm(location.lat, location.lng, p.lat, p.lng) } : {}) }));
-        if (url.searchParams.get("sort") === "distance" && location) profiles.sort((a, b) => (a.distanceKm ?? 0) - (b.distanceKm ?? 0) || b.rating - a.rating);
-        return json({ profiles });
+        if (url.searchParams.get("available") === "true") where.push("p.available=1");
+        const outerWhere: string[] = []; const outerBindings: number[] = [];
+        if (url.searchParams.get("verified") === "true") outerWhere.push("completedCount>0");
+        let distanceProjection = ""; const projectionBindings: number[] = [];
+        const hasLat = url.searchParams.has("lat"), hasLng = url.searchParams.has("lng");
+        if (hasLat !== hasLng) throw new ApiError("INVALID_INPUT");
+        if (hasLat && hasLng) {
+            const location = approximateLocation(Number(textField(url.searchParams.get("lat"), 30)), Number(textField(url.searchParams.get("lng"), 30)));
+            const radiusKm = url.searchParams.has("radiusKm") ? numberField(Number(textField(url.searchParams.get("radiusKm"), 20)), 1, 100) : 30;
+            const angularRadius = radiusKm / 6371; const degrees = 180 / Math.PI;
+            const minLat = Math.max(-90, location.lat - angularRadius * degrees), maxLat = Math.min(90, location.lat + angularRadius * degrees);
+            where.push("p.lat BETWEEN ? AND ?"); bindings.push(minLat, maxLat);
+            if (minLat > -90 && maxLat < 90) {
+                const longitudeDelta = Math.asin(Math.min(1, Math.sin(angularRadius) / Math.cos(location.lat / degrees))) * degrees;
+                const west = location.lng - longitudeDelta, east = location.lng + longitudeDelta;
+                if (west < -180) { where.push("(p.lng>=? OR p.lng<=?)"); bindings.push(west + 360, east); }
+                else if (east > 180) { where.push("(p.lng>=? OR p.lng<=?)"); bindings.push(west, east - 360); }
+                else { where.push("p.lng BETWEEN ? AND ?"); bindings.push(west, east); }
+            }
+            distanceProjection = ",6371*acos(min(1,max(-1,sin(radians(?))*sin(radians(p.lat))+cos(radians(?))*cos(radians(p.lat))*cos(radians(p.lng-?))))) AS distanceKm";
+            projectionBindings.push(location.lat, location.lat, location.lng);
+            outerWhere.push("distanceKm<=?"); outerBindings.push(radiusKm);
+        }
+        const order = url.searchParams.get("sort") === "distance" && hasLat ? "distanceKm ASC,rating DESC,reviewCount DESC,id" : `rating DESC,reviewCount DESC,${hasLat ? "distanceKm ASC," : ""}id`;
+        const result = await db.prepare(`SELECT * FROM (SELECT ${user ? profileColumns : anonymousProfileColumns}${distanceProjection} FROM profiles p JOIN users u ON u.id=p.id WHERE ${where.join(" AND ")})${outerWhere.length ? ` WHERE ${outerWhere.join(" AND ")}` : ""} ORDER BY ${order} LIMIT 200`).bind(...projectionBindings, ...bindings, ...outerBindings).all<Profile>();
+        return json({ profiles: result.results.map(profile => profileResult(profile, !user)) });
     }
     const profileMatch = path.match(/^profiles\/([^/]+)$/);
     if (profileMatch && method === "GET") {
+        const actor = requireUser(user);
         const id = profileMatch[1];
         const profile = await db.prepare(`SELECT ${profileColumns} FROM profiles p JOIN users u ON u.id=p.id WHERE p.id=? AND p.hidden=0`).bind(id).first<Profile>();
         if (!profile) throw new ApiError("NOT_FOUND", 404);
-        const reviews = await db.prepare("SELECT r.id,u.name AS authorName,r.rating,r.comment,r.created_at AS createdAt,t.category AS taskTitle FROM reviews r JOIN users u ON u.id=r.author_id JOIN tasks t ON t.id=r.task_id WHERE r.pro_id=? AND r.hidden=0 ORDER BY r.created_at DESC LIMIT 100").bind(id).all<Review>();
-        const works = await db.prepare("SELECT t.id,c.lat,c.lng,t.category AS taskTitle,t.category,t.completed_at AS completedAt FROM tasks t JOIN checkins c ON c.task_id=t.id WHERE t.pro_id=? AND t.status='completed' AND t.hidden=0 AND t.share_location=1 ORDER BY t.completed_at DESC LIMIT 100").bind(id).all();
+        const reviews = await db.prepare("SELECT r.id,u.name AS authorName,r.rating,r.comment,r.created_at AS createdAt,t.category AS taskTitle FROM reviews r JOIN users u ON u.id=r.author_id JOIN tasks t ON t.id=r.task_id WHERE r.pro_id=? AND r.hidden=0 AND (t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?) ORDER BY r.created_at DESC LIMIT 100").bind(id, actor.id, actor.id).all<Review>();
+        const works = await db.prepare("SELECT t.id,c.lat,c.lng,t.category AS taskTitle,t.category,t.completed_at AS completedAt FROM tasks t JOIN checkins c ON c.task_id=t.id WHERE t.pro_id=? AND t.status='completed' AND t.hidden=0 AND t.share_location=1 AND (t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?) ORDER BY t.completed_at DESC LIMIT 100").bind(id, actor.id, actor.id).all();
         return json({ profile: profileResult(profile), reviews: reviews.results, works: works.results.map(work => ({ ...work, hasCheckin: true, customerConfirmed: true })) });
+    }
+    if (path === "profile" && method === "GET") {
+        const actor = requireUser(user);
+        const profile = await db.prepare(`SELECT ${profileColumns},p.hidden FROM profiles p JOIN users u ON u.id=p.id WHERE p.id=?`).bind(actor.id).first<Profile>();
+        return json({ profile: profile ? profileResult(profile) : null });
     }
     if (path === "profile" && method === "PATCH") {
         const actor = requireUser(user); const input = await readBody(request);
@@ -87,7 +132,9 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     }
     if (path === "tasks" && method === "GET") {
         const where = ["t.hidden=0"]; const values: string[] = [];
-        if (url.searchParams.get("mine") === "true") { const actor = requireUser(user); where.push("(t.customer_id=? OR t.pro_id=? OR EXISTS(SELECT 1 FROM bids WHERE task_id=t.id AND pro_id=?))"); values.push(actor.id, actor.id, actor.id); }
+        if (user) { where.push("(t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?)"); values.push(user.id, user.id); }
+        else where.push("t.invited_pro_id IS NULL");
+        if (url.searchParams.get("mine") === "true") { const actor = requireUser(user); where.push("(t.customer_id=? OR t.pro_id=? OR t.invited_pro_id=? OR EXISTS(SELECT 1 FROM bids WHERE task_id=t.id AND pro_id=?))"); values.push(actor.id, actor.id, actor.id, actor.id); }
         else where.push("t.status='open'");
         if (url.searchParams.get("category")) { where.push("t.category=?"); values.push(categoryField(url.searchParams.get("category"))); }
         const result = await db.prepare(`SELECT ${taskColumns} FROM tasks t WHERE ${where.join(" AND ")} ORDER BY t.created_at DESC LIMIT 100`).bind(...values).all<Task>();
@@ -97,14 +144,21 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         const actor = requireUser(user); const input = await readBody(request); const id = crypto.randomUUID(); const now = new Date().toISOString();
         const title = textField(input.title, 140, 5); const description = textField(input.description, 4000, 10); const category = categoryField(input.category);
         const { lat, lng } = approximateLocation(input.lat, input.lng); const area = textField(input.area, 120); const budget = price(input.budget);
-        const result = await db.prepare(`INSERT INTO tasks(id,customer_id,title,description,category,lat,lng,area,budget,status,created_at)
-            SELECT ?,?,?,?,?,?,?,?,?,'open',? WHERE (SELECT COUNT(*) FROM tasks WHERE customer_id=? AND created_at>=?)<20`).bind(id, actor.id, title, description, category, lat, lng, area, budget, now, actor.id, `${now.slice(0, 10)}T00:00:00.000Z`).run();
-        if (!result.meta.changes) throw new ApiError("TASK_LIMIT_REACHED", 429);
-        return json({ task: await loadTask(db, id) }, 201);
+        const invitedProId = input.invitedProId === undefined || input.invitedProId === null ? null : textField(input.invitedProId, 100);
+        if (invitedProId === actor.id) throw new ApiError("INVALID_INVITATION");
+        if (invitedProId && !await db.prepare("SELECT id FROM profiles WHERE id=? AND hidden=0").bind(invitedProId).first()) throw new ApiError("INVITATION_UNAVAILABLE", 409);
+        const result = await db.prepare(`INSERT INTO tasks(id,customer_id,invited_pro_id,title,description,category,lat,lng,area,budget,status,created_at)
+            SELECT ?,?,?,?,?,?,?,?,?,?,'open',? WHERE (SELECT COUNT(*) FROM tasks WHERE customer_id=? AND created_at>=?)<20
+            AND (? IS NULL OR EXISTS(SELECT 1 FROM profiles WHERE id=? AND hidden=0 AND id<>?))`).bind(id, actor.id, invitedProId, title, description, category, lat, lng, area, budget, now, actor.id, `${now.slice(0, 10)}T00:00:00.000Z`, invitedProId, invitedProId, actor.id).run();
+        if (!result.meta.changes) {
+            if (invitedProId && !await db.prepare("SELECT id FROM profiles WHERE id=? AND hidden=0").bind(invitedProId).first()) throw new ApiError("INVITATION_UNAVAILABLE", 409);
+            throw new ApiError("TASK_LIMIT_REACHED", 429);
+        }
+        return json({ task: await loadTask(db, id, user) }, 201);
     }
     const taskMatch = path.match(/^tasks\/([^/]+)(?:\/([^/]+))?$/);
     if (taskMatch) {
-        const id = taskMatch[1]; const action = taskMatch[2]; const task = await loadTask(db, id);
+        const id = taskMatch[1]; const action = taskMatch[2]; const task = await loadTask(db, id, user);
         if (!action && method === "GET") {
             let bids: Bid[] = []; let messages: Message[] = [];
             if (user) {
@@ -112,7 +166,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
                 bids = (await db.prepare(query).bind(...(task.customerId === user.id ? [id] : [id, user.id])).all<Bid>()).results;
             }
             if (participant(task, user)) messages = (await db.prepare("SELECT * FROM (SELECT m.id,m.sender_id AS senderId,u.name AS senderName,m.body,m.created_at AS createdAt FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.task_id=? ORDER BY m.created_at DESC,m.id DESC LIMIT 300) ORDER BY createdAt,id").bind(id).all<Message>()).results;
-            const review = await db.prepare("SELECT r.id,u.name AS authorName,r.rating,r.comment,r.created_at AS createdAt,t.category AS taskTitle FROM reviews r JOIN users u ON u.id=r.author_id JOIN tasks t ON t.id=r.task_id WHERE r.task_id=? AND r.hidden=0").bind(id).first<Review>();
+            const review = user ? await db.prepare("SELECT r.id,u.name AS authorName,r.rating,r.comment,r.created_at AS createdAt,t.category AS taskTitle FROM reviews r JOIN users u ON u.id=r.author_id JOIN tasks t ON t.id=r.task_id WHERE r.task_id=? AND r.hidden=0").bind(id).first<Review>() : null;
             const checkin = participant(task, user) ? await db.prepare("SELECT lat,lng,created_at AS createdAt FROM checkins WHERE task_id=?").bind(id).first() : null;
             return json({ task, bids, messages, review, checkin });
         }
@@ -140,22 +194,22 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
             const message = textField(input.message, 2000, 5); const amount = price(input.price); const bidId = crypto.randomUUID();
             // One statement owns the quota decision and write. No read-then-increment race.
             const result = await db.prepare(`INSERT INTO bids(id,task_id,pro_id,price,message,created_at,created_day)
-                SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND status='open' AND hidden=0 AND customer_id<>?)
+                SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND status='open' AND hidden=0 AND customer_id<>? AND (invited_pro_id IS NULL OR invited_pro_id=?))
                 AND EXISTS(SELECT 1 FROM profiles WHERE id=? AND hidden=0)
                 AND (SELECT COUNT(*) FROM bids WHERE pro_id=? AND created_day=?) < COALESCE((SELECT daily_bid_limit FROM entitlements WHERE user_id=? AND expires_at>?),10)
-                ON CONFLICT(task_id,pro_id) DO NOTHING`).bind(bidId, id, actor.id, amount, message, now, now.slice(0, 10), id, actor.id, actor.id, actor.id, now.slice(0, 10), actor.id, now).run();
+                ON CONFLICT(task_id,pro_id) DO NOTHING`).bind(bidId, id, actor.id, amount, message, now, now.slice(0, 10), id, actor.id, actor.id, actor.id, actor.id, now.slice(0, 10), actor.id, now).run();
             const existing = await db.prepare("SELECT id FROM bids WHERE task_id=? AND pro_id=?").bind(id, actor.id).first<{ id: string }>();
             if (existing) return json({ id: existing.id, ...(await bidUsage(db, actor.id)) }, result.meta.changes ? 201 : 200);
-            if ((await loadTask(db, id)).status !== "open") throw new ApiError("INVALID_STATE", 409);
+            if ((await loadTask(db, id, user)).status !== "open") throw new ApiError("INVALID_STATE", 409);
             if (!await db.prepare("SELECT id FROM profiles WHERE id=? AND hidden=0").bind(actor.id).first()) throw new ApiError("PROFILE_REQUIRED", 403);
             throw new ApiError("BID_LIMIT_REACHED", 429);
         }
         if (action === "select") {
             if (task.customerId !== actor.id) throw new ApiError("FORBIDDEN", 403);
             const bidId = textField(input.bidId, 100);
-            const result = await db.prepare("UPDATE tasks SET pro_id=(SELECT pro_id FROM bids WHERE id=? AND task_id=?),status='assigned' WHERE id=? AND customer_id=? AND status='open' AND hidden=0 AND EXISTS(SELECT 1 FROM bids b JOIN profiles p ON p.id=b.pro_id WHERE b.id=? AND b.task_id=? AND p.hidden=0)").bind(bidId, id, id, actor.id, bidId, id).run();
+            const result = await db.prepare("UPDATE tasks SET pro_id=(SELECT pro_id FROM bids WHERE id=? AND task_id=?),status='assigned' WHERE id=? AND customer_id=? AND status='open' AND hidden=0 AND EXISTS(SELECT 1 FROM bids b JOIN profiles p ON p.id=b.pro_id WHERE b.id=? AND b.task_id=? AND p.hidden=0 AND (tasks.invited_pro_id IS NULL OR tasks.invited_pro_id=b.pro_id))").bind(bidId, id, id, actor.id, bidId, id).run();
             if (!result.meta.changes) throw new ApiError("INVALID_STATE", 409);
-            return json({ task: await loadTask(db, id) });
+            return json({ task: await loadTask(db, id, user) });
         }
         if (action === "complete" || action === "confirm" || action === "dispute" || action === "cancel") {
             if (!participant(task, actor)) throw new ApiError("FORBIDDEN", 403);
@@ -175,7 +229,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
                 result = await db.prepare("UPDATE tasks SET status='cancelled' WHERE id=? AND customer_id=? AND status='open' AND hidden=0").bind(id, actor.id).run();
             }
             if (!result.meta.changes) throw new ApiError("INVALID_STATE", 409);
-            return json({ task: await loadTask(db, id) });
+            return json({ task: await loadTask(db, id, user) });
         }
         if (action === "review") {
             if (task.customerId !== actor.id) throw new ApiError("FORBIDDEN", 403);
@@ -210,7 +264,11 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         const targetType = textField(input.targetType, 20); const targetId = textField(input.targetId, 100); const reason = textField(input.reason, 2000, 5);
         const tables: Record<string, string> = { profile: "profiles", task: "tasks", review: "reviews" }; const table = tables[targetType];
         if (!table) throw new ApiError("INVALID_INPUT");
-        if (!await db.prepare(`SELECT id FROM ${table} WHERE id=?`).bind(targetId).first()) throw new ApiError("NOT_FOUND", 404);
+        if (targetType === "task") await loadTask(db, targetId, actor);
+        else if (targetType === "review") {
+            const review = await db.prepare("SELECT r.id FROM reviews r JOIN tasks t ON t.id=r.task_id WHERE r.id=? AND (t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?)").bind(targetId, actor.id, actor.id).first();
+            if (!review) throw new ApiError("NOT_FOUND", 404);
+        } else if (!await db.prepare(`SELECT id FROM ${table} WHERE id=?`).bind(targetId).first()) throw new ApiError("NOT_FOUND", 404);
         const id = crypto.randomUUID(); const now = new Date().toISOString();
         const result = await db.prepare("INSERT INTO reports(id,reporter_id,target_type,target_id,reason,created_at) SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM reports WHERE reporter_id=? AND created_at>=?)<20").bind(id, actor.id, targetType, targetId, reason, now, actor.id, `${now.slice(0, 10)}T00:00:00.000Z`).run();
         if (!result.meta.changes) throw new ApiError("RATE_LIMITED", 429);

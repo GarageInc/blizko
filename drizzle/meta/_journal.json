@@ -15,6 +15,13 @@
       "when": 1794653657650,
       "tag": "0001_tidy_rattler",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1794656678260,
+      "tag": "0002_slow_alex_wilder",
+      "breakpoints": true
     }
   ]
 }

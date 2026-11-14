@@ -2,6 +2,14 @@
 
 Provider login runs at `/auth/:provider/start` and `/auth/:provider/callback`. Supported provider IDs are `yandex`, `vk`, `google`, `x`. `/api/auth/providers` reports actual configuration availability. Missing credentials remain unavailable; there is no production fake login.
 
+## Guest and signed-in boundaries
+
+No login is needed to browse anonymous map/list teasers, service filters, aggregate ratings, prices, availability and approximate locations. Guest profile responses contain no name, photograph, biography, free-form area or userId value. Guest search never searches those private fields. Full profile identity, individual reviews and work history require a real session or trusted platform identity.
+
+The public profile ID supports shared-link/login continuation without revealing a person's name. After successful login the UI must refetch profile data; after logout it must discard or anonymize previously loaded identity fields. Server responses use `Cache-Control: no-store`, and the PWA worker does not cache API responses.
+
+Private invitations are visible only to their customer/invitee through normal task APIs; an unrelated signed-in account does not gain access merely by knowing the task ID. Existing allowlisted operator endpoints retain their explicit moderation permissions.
+
 ## Configure
 
 1. Set `APP_ORIGIN` to the exact external origin (scheme, host, optional development port), without a path. Production authentication must have a canonical origin; callback requests on a different origin are rejected.

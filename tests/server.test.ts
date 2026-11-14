@@ -78,7 +78,7 @@ test("complete task lifecycle enforces ownership, review eligibility, and privat
         assert.equal((await f.request(`tasks/${task.id}/review`, "POST", { rating: 5, comment: "Great service" }, pro.cookie)).status, 403);
         assert.equal((await f.request(`tasks/${task.id}/review`, "POST", { rating: 5, comment: "Great service" }, customer.cookie)).status, 201);
         assert.equal((await f.request(`tasks/${task.id}/review`, "POST", { rating: 1, comment: "Duplicate review" }, customer.cookie)).status, 409);
-        const detail = await (await f.request(`profiles/${pro.user.id}`)).json() as { profile: { rating: number; completedCount: number; reviewCount: number }; works: unknown[] };
+        const detail = await (await f.request(`profiles/${pro.user.id}`, "GET", undefined, pro.cookie)).json() as { profile: { rating: number; completedCount: number; reviewCount: number }; works: unknown[] };
         assert.equal(detail.profile.rating, 5); assert.equal(detail.profile.completedCount, 1); assert.equal(detail.profile.reviewCount, 1); assert.deepEqual(detail.works, []);
     } finally { f.sqlite.close(); }
 });
@@ -110,17 +110,17 @@ test("approximate checkins require pro consent and public works require customer
         const checkin = await f.request(`tasks/${task.id}/checkin`, "POST", { lat: 55.751234, lng: 37.611234, consent: true }, pro.cookie);
         assert.equal(checkin.status, 201);
         assert.deepEqual({ ...f.sqlite.prepare("SELECT lat,lng FROM checkins").get() }, { lat: 55.75, lng: 37.61 });
-        const before = await (await f.request(`profiles/${pro.user.id}`)).json() as { works: unknown[] }; assert.equal(before.works.length, 0);
+        const before = await (await f.request(`profiles/${pro.user.id}`, "GET", undefined, pro.cookie)).json() as { works: unknown[] }; assert.equal(before.works.length, 0);
         await f.request(`tasks/${task.id}/complete`, "POST", {}, pro.cookie);
         await f.request(`tasks/${task.id}/confirm`, "POST", { shareApproximateLocation: true }, customer.cookie);
-        const after = await (await f.request(`profiles/${pro.user.id}`)).json() as { works: { lat: number; taskTitle: string; customerConfirmed: boolean }[] };
+        const after = await (await f.request(`profiles/${pro.user.id}`, "GET", undefined, pro.cookie)).json() as { works: { lat: number; taskTitle: string; customerConfirmed: boolean }[] };
         assert.equal(after.works.length, 1); assert.equal(after.works[0].lat, 55.75); assert.equal(after.works[0].taskTitle, "plumbing"); assert.equal(after.works[0].customerConfirmed, true);
         assert.equal((await f.request(`tasks/${task.id}/location-consent`, "PATCH", { shareApproximateLocation: false }, pro.cookie)).status, 403);
         assert.equal((await f.request(`tasks/${task.id}/location-consent`, "PATCH", { shareApproximateLocation: false }, customer.cookie)).status, 200);
-        assert.equal(((await (await f.request(`profiles/${pro.user.id}`)).json()) as { works: unknown[] }).works.length, 0);
+        assert.equal(((await (await f.request(`profiles/${pro.user.id}`, "GET", undefined, pro.cookie)).json()) as { works: unknown[] }).works.length, 0);
         await f.request(`tasks/${task.id}/location-consent`, "PATCH", { shareApproximateLocation: true }, customer.cookie);
         assert.equal((await f.request(`tasks/${task.id}/checkin`, "DELETE", undefined, pro.cookie)).status, 200);
-        assert.equal(((await (await f.request(`profiles/${pro.user.id}`)).json()) as { works: unknown[] }).works.length, 0);
+        assert.equal(((await (await f.request(`profiles/${pro.user.id}`, "GET", undefined, pro.cookie)).json()) as { works: unknown[] }).works.length, 0);
     } finally { f.sqlite.close(); }
 });
 
@@ -132,9 +132,9 @@ test("admin allowlist controls moderation and hiding a profile does not get undo
         assert.equal((await f.request("admin/reports", "GET", undefined, customer.cookie)).status, 403);
         f.env.ADMIN_USER_IDS = customer.user.id;
         assert.equal((await f.request(`admin/reports/${report.id}`, "PATCH", { resolution: "hide" }, customer.cookie)).status, 200);
-        assert.equal((await f.request(`profiles/${pro.user.id}`)).status, 404);
+        assert.equal((await f.request(`profiles/${pro.user.id}`, "GET", undefined, pro.cookie)).status, 404);
         await f.request("profile", "PATCH", { name: "pro", category: "plumbing", bio: "Changed profile to bypass moderation", priceFrom: 100, lat: 55, lng: 37, area: "Area", available: true }, pro.cookie);
-        assert.equal((await f.request(`profiles/${pro.user.id}`)).status, 404);
+        assert.equal((await f.request(`profiles/${pro.user.id}`, "GET", undefined, pro.cookie)).status, 404);
     } finally { f.sqlite.close(); }
 });
 
@@ -287,5 +287,190 @@ test("dispute resolution is operator-only, atomic and cannot bypass customer con
         assert.equal((await f.request(`admin/disputes/${cancel.id}`, "PATCH", { resolution: "resume" }, admin.cookie)).status, 409);
         assert.equal((f.sqlite.prepare("SELECT dispute_reason FROM tasks WHERE id=?").get(cancel.id) as { dispute_reason: string | null }).dispute_reason, null);
         assert.equal(logs.length, 3); assert.ok(logs.every(line => !line.includes("Private dispute details") && JSON.parse(line).operation === "resolve_dispute"));
+    } finally { f.sqlite.close(); }
+});
+
+test("guest discovery exposes useful anonymous facts but no identity, contact text or search oracle", async () => {
+    const f = fixture();
+    try {
+        const pro = await f.professional("PrivateNameZQ71"); const customer = await f.identity("PrivateCustomerZQ72");
+        f.sqlite.prepare("UPDATE users SET avatar_url=? WHERE id=?").run("https://images.example.test/private-photo.png", pro.user.id);
+        f.sqlite.prepare("UPDATE profiles SET bio=?,area=? WHERE id=?").run("PrivateBiographyZQ73 contact me at secret@example.test +79991234567", "PrivateAreaZQ74 apartment 12", pro.user.id);
+        const task = await f.task(customer.cookie);
+        f.sqlite.prepare("UPDATE tasks SET status='completed',pro_id=? WHERE id=?").run(pro.user.id, task.id);
+        f.sqlite.prepare("INSERT INTO reviews(id,task_id,author_id,pro_id,rating,comment,created_at) VALUES(?,?,?,?,5,?,?)").run("privacy-review", task.id, customer.user.id, pro.user.id, "PrivateReviewZQ75", new Date().toISOString());
+        f.sqlite.prepare("INSERT INTO entitlements(user_id,daily_bid_limit,promoted,expires_at) VALUES(?,10,1,'2099-01-01T00:00:00.000Z')").run(pro.user.id);
+        const response = await f.request("profiles?lat=55.75&lng=37.61&radiusKm=30&category=plumbing&available=true&verified=true&sort=distance");
+        assert.equal(response.status, 200);
+        const body = await response.text(); const { profiles } = JSON.parse(body);
+        assert.equal(profiles.length, 1); const teaser = profiles[0];
+        for (const privateText of ["PrivateNameZQ71", "PrivateCustomerZQ72", "PrivateBiographyZQ73", "PrivateAreaZQ74", "secret@example.test", "+79991234567", "private-photo.png", "PrivateReviewZQ75"]) assert.equal(body.includes(privateText), false, privateText);
+        assert.deepEqual([teaser.name, teaser.bio, teaser.area, teaser.userId, teaser.avatarUrl], ["", "", "", "", null]);
+        assert.equal(teaser.anonymous, true); assert.equal(teaser.id, pro.user.id);
+        assert.equal(teaser.rating, 5); assert.equal(teaser.reviewCount, 1); assert.equal(teaser.completedCount, 1);
+        assert.equal(teaser.priceFrom, 500); assert.equal(teaser.available, true); assert.equal(teaser.promoted, true); assert.equal(teaser.lat, 55.75); assert.equal(teaser.lng, 37.61);
+        assert.equal((await f.request(`profiles/${pro.user.id}`)).status, 401);
+        for (const query of ["PrivateNameZQ71", "PrivateBiographyZQ73", "PrivateAreaZQ74", "secret@example.test", "+79991234567"]) {
+            const result = await (await f.request(`profiles?q=${encodeURIComponent(query)}`)).json() as { profiles: unknown[] };
+            assert.deepEqual(result.profiles, [], query);
+        }
+        for (const query of ["plumber", "сантехник", "Installateur"]) {
+            const result = await (await f.request(`profiles?q=${encodeURIComponent(query)}`)).json() as { profiles: { id: string }[] };
+            assert.deepEqual(result.profiles.map(p => p.id), [pro.user.id]);
+        }
+        assert.deepEqual((await (await f.request("profiles?category=electrical")).json() as { profiles: unknown[] }).profiles, []);
+        const authenticated = await (await f.request("profiles?q=PrivateNameZQ71", "GET", undefined, customer.cookie)).json() as { profiles: { name: string; anonymous: boolean }[] };
+        assert.equal(authenticated.profiles[0].name, "PrivateNameZQ71"); assert.equal(authenticated.profiles[0].anonymous, false);
+        assert.equal((await f.request(`profiles/${pro.user.id}`, "GET", undefined, customer.cookie)).status, 200);
+        assert.equal((await (await f.request(`tasks/${task.id}`)).json() as { review: unknown }).review, null);
+        f.sqlite.prepare("UPDATE profiles SET available=0 WHERE id=?").run(pro.user.id);
+        assert.deepEqual((await (await f.request("profiles?available=true")).json() as { profiles: unknown[] }).profiles, []);
+    } finally { f.sqlite.close(); }
+});
+
+test("own profile read includes hidden profiles without leaking them through discovery", async () => {
+    const f = fixture();
+    try {
+        const pro = await f.professional("Private profile owner"); const customer = await f.identity("customer without a profile");
+        assert.equal((await f.request("profile")).status, 401);
+        assert.deepEqual(await (await f.request("profile", "GET", undefined, customer.cookie)).json(), { profile: null });
+        f.sqlite.prepare("UPDATE profiles SET hidden=1 WHERE id=?").run(pro.user.id);
+        const own = await (await f.request("profile", "GET", undefined, pro.cookie)).json() as { profile: { id: string; name: string; hidden: boolean } };
+        assert.equal(own.profile.id, pro.user.id); assert.equal(own.profile.name, "Private profile owner"); assert.equal(own.profile.hidden, true);
+        assert.deepEqual((await (await f.request(`profiles?profileId=${pro.user.id}`)).json() as { profiles: unknown[] }).profiles, []);
+        assert.equal((await f.request(`profiles/${pro.user.id}`, "GET", undefined, customer.cookie)).status, 404);
+    } finally { f.sqlite.close(); }
+});
+
+test("geographic filtering and requested ranking precede the catalog limit, and exact shared IDs bypass that limit", async () => {
+    const f = fixture();
+    try {
+        const own = await f.professional("Own profile beyond global first 200");
+        const userInsert = f.sqlite.prepare("INSERT INTO users(id,name,created_at) VALUES(?,?,?)");
+        const profileInsert = f.sqlite.prepare("INSERT INTO profiles(id,category,bio,price_from,lat,lng,area,available) VALUES(?,'plumbing','Fixture contact details',100,?,?, 'Fixture area',1)");
+        function add(id: string, lat: number, lng: number) { userInsert.run(id, `Name ${id}`, "2000-01-01"); profileInsert.run(id, lat, lng); }
+        for (let i = 0; i < 210; i++) add(`a-distant-${String(i).padStart(3, "0")}`, 52.52, 13.4);
+        for (let i = 0; i < 210; i++) add(`z-near-${String(i).padStart(3, "0")}`, 55.95, 37.61);
+        add("zz-closest", 55.75, 37.61);
+        const global = await (await f.request("profiles")).json() as { profiles: { id: string }[] };
+        assert.equal(global.profiles.length, 200); assert.equal(global.profiles.some(p => p.id === own.user.id), false);
+        const nearby = await (await f.request("profiles?lat=55.75&lng=37.61&radiusKm=30&sort=distance")).json() as { profiles: { id: string; distanceKm: number }[] };
+        assert.equal(nearby.profiles.length, 200); assert.equal(nearby.profiles.some(p => p.id === "zz-closest"), true);
+        assert.equal(nearby.profiles.some(p => p.id.startsWith("a-distant")), false);
+        assert.ok(nearby.profiles.every(p => p.distanceKm <= 30));
+        assert.deepEqual(nearby.profiles.map(p => p.distanceKm), nearby.profiles.map(p => p.distanceKm).sort((a, b) => a - b));
+        const exact = await (await f.request("profiles?profileId=zz-closest")).json() as { profiles: { id: string; anonymous: boolean }[] };
+        assert.deepEqual(exact.profiles.map(p => p.id), ["zz-closest"]); assert.equal(exact.profiles[0].anonymous, true);
+        const ownProfile = await (await f.request("profile", "GET", undefined, own.cookie)).json() as { profile: { id: string } };
+        assert.equal(ownProfile.profile.id, own.user.id);
+        const withBounds = await (await f.request("profiles?profileId=zz-closest&lat=52.52&lng=13.4")).json() as { profiles: unknown[] };
+        assert.deepEqual(withBounds.profiles, []);
+        const task = await f.task(own.cookie);
+        f.sqlite.prepare("UPDATE tasks SET status='completed',pro_id='z-near-209' WHERE id=?").run(task.id);
+        f.sqlite.prepare("INSERT INTO reviews(id,task_id,author_id,pro_id,rating,comment,created_at) VALUES(?,?,?,'z-near-209',5,'Rated job','2000-01-01')").run("rank-review", task.id, own.user.id);
+        const ranked = await (await f.request("profiles?lat=55.75&lng=37.61&sort=rating")).json() as { profiles: { id: string }[] };
+        assert.equal(ranked.profiles[0].id, "z-near-209");
+    } finally { f.sqlite.close(); }
+});
+
+test("radius search handles the antimeridian, polar regions and exact circular bounds", async () => {
+    const f = fixture();
+    try {
+        const pro = await f.professional("Geographic fixture");
+        f.sqlite.prepare("UPDATE profiles SET lat=0,lng=-179.99 WHERE id=?").run(pro.user.id);
+        const dateline = await (await f.request("profiles?lat=0&lng=179.99&radiusKm=5&sort=distance")).json() as { profiles: { distanceKm: number }[] };
+        assert.equal(dateline.profiles.length, 1); assert.equal(dateline.profiles[0].distanceKm, 2.2);
+        assert.deepEqual((await (await f.request("profiles?lat=0&lng=179.99&radiusKm=1")).json() as { profiles: unknown[] }).profiles, []);
+        f.sqlite.prepare("UPDATE profiles SET lat=89.99,lng=-170 WHERE id=?").run(pro.user.id);
+        assert.equal((await (await f.request("profiles?lat=89.99&lng=170&radiusKm=5")).json() as { profiles: unknown[] }).profiles.length, 1);
+        f.sqlite.prepare("UPDATE profiles SET lat=0.08,lng=0.08 WHERE id=?").run(pro.user.id);
+        assert.deepEqual((await (await f.request("profiles?lat=0&lng=0&radiusKm=10")).json() as { profiles: unknown[] }).profiles, []);
+        assert.equal((await f.request("profiles?lat=55")).status, 400);
+        assert.equal((await f.request("profiles?lat=&lng=0")).status, 400);
+    } finally { f.sqlite.close(); }
+});
+
+test("direct invitations are visible only to owner and invitee across feeds, task actions and profile proof", async () => {
+    const f = fixture();
+    try {
+        const owner = await f.identity("Invitation owner"); const invited = await f.professional("Chosen professional"); const outsider = await f.professional("Other professional");
+        const created = await f.request("tasks", "POST", { title: "PrivateInvitationTitleZQ81", description: "PrivateInvitationDescriptionZQ82", category: "plumbing", lat: 55.75, lng: 37.61, area: "Private invitation area", invitedProId: invited.user.id }, owner.cookie);
+        assert.equal(created.status, 201);
+        const { task } = await created.json() as { task: { id: string; invitedProId: string } };
+        assert.equal(task.invitedProId, invited.user.id);
+        const publicTask = await f.task(owner.cookie, "public");
+        for (const cookie of [undefined, outsider.cookie]) {
+            const feed = await (await f.request("tasks", "GET", undefined, cookie)).json() as { tasks: { id: string }[] };
+            assert.equal(feed.tasks.some(t => t.id === task.id), false); assert.equal(feed.tasks.some(t => t.id === publicTask.id), true);
+            const direct = await f.request(`tasks/${task.id}`, "GET", undefined, cookie);
+            assert.equal(direct.status, 404); const body = await direct.text();
+            for (const secret of ["PrivateInvitationTitleZQ81", "PrivateInvitationDescriptionZQ82", owner.user.id, invited.user.id]) assert.equal(body.includes(secret), false);
+        }
+        for (const cookie of [owner.cookie, invited.cookie]) {
+            assert.equal((await f.request(`tasks/${task.id}`, "GET", undefined, cookie)).status, 200);
+            const mine = await (await f.request("tasks?mine=true", "GET", undefined, cookie)).json() as { tasks: { id: string }[] };
+            assert.equal(mine.tasks.some(t => t.id === task.id), true);
+        }
+        const invitedFeed = await (await f.request("tasks", "GET", undefined, invited.cookie)).json() as { tasks: { id: string }[] };
+        assert.equal(invitedFeed.tasks.some(t => t.id === task.id), true);
+        for (const action of ["bids", "select", "complete", "confirm", "dispute", "cancel", "review", "messages", "checkin"]) {
+            assert.equal((await f.request(`tasks/${task.id}/${action}`, "POST", { message: "Unauthorized offer" }, outsider.cookie)).status, 404, action);
+        }
+        assert.equal((await f.request(`tasks/${task.id}/checkin`, "DELETE", undefined, outsider.cookie)).status, 404);
+        assert.equal((await f.request(`tasks/${task.id}/location-consent`, "PATCH", { shareApproximateLocation: false }, outsider.cookie)).status, 404);
+        assert.equal((await f.request("reports", "POST", { targetType: "task", targetId: task.id, reason: "Attempt to probe private invitation" }, outsider.cookie)).status, 404);
+        const rejectedFeed = await (await f.request("tasks?mine=true", "GET", undefined, outsider.cookie)).json() as { tasks: { id: string }[] };
+        assert.equal(rejectedFeed.tasks.some(t => t.id === task.id), false);
+        const bid = await (await f.request(`tasks/${task.id}/bids`, "POST", { message: "I accept the invitation", price: 500 }, invited.cookie)).json() as { id: string };
+        // Even an unexpected historical bid must not allow another professional to receive a private invitation.
+        f.sqlite.prepare("INSERT INTO bids(id,task_id,pro_id,message,created_at,created_day) VALUES('foreign-historical-bid',?,?,'Unexpected foreign bid','2000-01-01','2000-01-01')").run(task.id, outsider.user.id);
+        assert.equal((await f.request(`tasks/${task.id}/select`, "POST", { bidId: "foreign-historical-bid" }, owner.cookie)).status, 409);
+        assert.equal((await f.request(`tasks/${task.id}`, "GET", undefined, outsider.cookie)).status, 404);
+        assert.equal((await f.request(`tasks/${task.id}/select`, "POST", { bidId: bid.id }, owner.cookie)).status, 200);
+        await f.request(`tasks/${task.id}/checkin`, "POST", { lat: 55.75, lng: 37.61, consent: true }, invited.cookie);
+        await f.request(`tasks/${task.id}/complete`, "POST", {}, invited.cookie);
+        await f.request(`tasks/${task.id}/confirm`, "POST", { shareApproximateLocation: true }, owner.cookie);
+        const review = await (await f.request(`tasks/${task.id}/review`, "POST", { rating: 5, comment: "PrivateInvitationReviewZQ83" }, owner.cookie)).json() as { id: string };
+        const unrelatedProfile = await (await f.request(`profiles/${invited.user.id}`, "GET", undefined, outsider.cookie)).json() as { reviews: unknown[]; works: unknown[]; profile: { completedCount: number } };
+        assert.deepEqual(unrelatedProfile.reviews, []); assert.deepEqual(unrelatedProfile.works, []); assert.equal(unrelatedProfile.profile.completedCount, 1);
+        const participantProfile = await (await f.request(`profiles/${invited.user.id}`, "GET", undefined, owner.cookie)).json() as { reviews: unknown[]; works: unknown[] };
+        assert.equal(participantProfile.reviews.length, 1); assert.equal(participantProfile.works.length, 1);
+        assert.equal((await f.request("reports", "POST", { targetType: "review", targetId: review.id, reason: "Attempt to probe private review" }, outsider.cookie)).status, 404);
+    } finally { f.sqlite.close(); }
+});
+
+test("invitation targets must be another visible professional, including moderation during creation", async () => {
+    const f = fixture();
+    try {
+        const owner = await f.professional("Owner who is also a professional"); const invited = await f.professional("Invite target");
+        const input = { title: "Invitation validation job", description: "Validate an invitation target before creating a task", category: "plumbing", lat: 55.75, lng: 37.61, area: "Test area" };
+        assert.equal((await f.request("tasks", "POST", { ...input, invitedProId: owner.user.id }, owner.cookie)).status, 400);
+        assert.equal((await f.request("tasks", "POST", { ...input, invitedProId: "unknown-profile" }, owner.cookie)).status, 409);
+        f.sqlite.prepare("UPDATE profiles SET hidden=1 WHERE id=?").run(invited.user.id);
+        assert.equal((await f.request("tasks", "POST", { ...input, invitedProId: invited.user.id }, owner.cookie)).status, 409);
+        f.sqlite.prepare("UPDATE profiles SET hidden=0 WHERE id=?").run(invited.user.id);
+        const originalPrepare = f.db.prepare.bind(f.db);
+        f.db.prepare = ((sql: string) => {
+            if (sql.startsWith("INSERT INTO tasks")) f.sqlite.prepare("UPDATE profiles SET hidden=1 WHERE id=?").run(invited.user.id);
+            return originalPrepare(sql);
+        }) as typeof f.db.prepare;
+        assert.equal((await f.request("tasks", "POST", { ...input, invitedProId: invited.user.id }, owner.cookie)).status, 409);
+        assert.equal((f.sqlite.prepare("SELECT COUNT(*) AS count FROM tasks").get() as { count: number }).count, 0);
+    } finally { f.sqlite.close(); }
+});
+
+test("a task becoming an invitation between the visibility read and bid insert cannot admit an outsider", async () => {
+    const f = fixture();
+    try {
+        const owner = await f.identity("owner"); const pro = await f.professional("Initially eligible pro"); const invited = await f.professional("Actual invitee");
+        const task = await f.task(owner.cookie);
+        const originalPrepare = f.db.prepare.bind(f.db);
+        f.db.prepare = ((sql: string) => {
+            if (sql.startsWith("INSERT INTO bids")) f.sqlite.prepare("UPDATE tasks SET invited_pro_id=? WHERE id=?").run(invited.user.id, task.id);
+            return originalPrepare(sql);
+        }) as typeof f.db.prepare;
+        const response = await f.request(`tasks/${task.id}/bids`, "POST", { message: "Attempted stale public-task bid" }, pro.cookie);
+        assert.equal(response.status, 404);
+        assert.equal((f.sqlite.prepare("SELECT COUNT(*) AS count FROM bids WHERE task_id=?").get(task.id) as { count: number }).count, 0);
     } finally { f.sqlite.close(); }
 });

@@ -12,11 +12,12 @@ Mutation bodies are JSON objects, including `{}` for actions without fields. Sam
 | GET `/api/auth/providers` | — | `{providers,demoAvailable,chatgptAvailable}` |
 | POST `/api/auth/demo` | `{role:"customer"\|"pro"}`; development + loopback only | `{user}` and session cookie |
 | POST `/api/auth/logout` | `{}` | `{ok:true}` and expired session cookie |
-| GET `/api/profiles` | `category`, `q`, `available=true`, `lat`, `lng`, `sort=distance\|rating` | `{profiles}`; at most 200 |
-| GET `/api/profiles/:id` | — | `{profile,reviews,works}` |
+| GET `/api/profiles` | `profileId`, `category`, `q`, `available=true`, `verified=true`, `lat`, `lng`, `radiusKm`, `sort=distance\|rating` | `{profiles}`; anonymous guest projection, at most 200 after filters/ranking |
+| GET `/api/profiles/:id` | authenticated | `{profile,reviews,works}`; guests receive 401 |
+| GET `/api/profile` | authenticated owner | `{profile}`; own profile or null, including hidden profiles independently of search limits |
 | PATCH `/api/profile` | `{name,category,bio,priceFrom,lat,lng,area,available}` | `{id,user}`; creates/updates own profile, role becomes pro |
-| GET `/api/tasks` | `category`, `mine=true` | `{tasks}`; at most 100; default open tasks, mine includes authored, assigned and bid-on tasks |
-| POST `/api/tasks` | `{title,description,category,lat,lng,area,budget?}` | `{task}`, 201 |
+| GET `/api/tasks` | `category`, `mine=true` | `{tasks}`; at most 100; default public open tasks plus permitted invitations; mine includes authored, assigned, invited and bid-on tasks |
+| POST `/api/tasks` | `{title,description,category,lat,lng,area,budget?,invitedProId?}` | `{task}`, 201 |
 | GET `/api/tasks/:id` | — | `{task,bids,messages,review,checkin}` |
 | POST `/api/tasks/:id/bids` | `{message,price?}` | `{id,bidsToday,dailyBidLimit}`; 201 or 200 for existing bid |
 | POST `/api/tasks/:id/select` | `{bidId}` | `{task}`; customer only |
@@ -36,6 +37,24 @@ Mutation bodies are JSON objects, including `{}` for actions without fields. Sam
 | PATCH `/api/admin/reports/:id` | `{resolution:"dismiss"\|"hide"}` | `{ok:true}` |
 
 Category IDs: `plumbing`, `electrical`, `handyman`. The pilot intentionally supports these three. Amounts are plain numbers in the pilot's displayed currency; currency conversion is not performed. Negative/non-finite values are rejected. Rating is an integer 1–5.
+
+## Guest discovery and geographic search
+
+Guest discovery keeps opaque profile IDs, category, price, availability, aggregate rating/review/completion counts, promotion and rounded coordinates. It returns `anonymous:true`, blank `name`, `bio`, `area`, `userId` and `avatarUrl:null`; identity fields are excluded in the SQL projection, not merely hidden with CSS. Signed-in results have `anonymous:false`. The opaque public profile ID is for map selection and login continuation, not a name/contact field. Full profile details, individual reviews and work history require authentication. Public task detail returns no individual review to guests, preventing a secondary author-name leak.
+
+Guest `q` uses a fixed RU/EN/DE service-alias vocabulary. It never searches personal names, biographies or free-form areas, so query success cannot reveal whether a private name/contact exists. Authenticated text search may also match those fields. Category, availability and `verified=true` (at least one customer-confirmed completed job) work in both modes.
+
+`lat` and `lng` must be supplied together. `radiusKm` defaults to 30 and accepts 1–100. SQL applies geographic bounds, exact spherical radius and requested distance/rating order before `LIMIT 200`; antimeridian wrapping and polar bounds are supported. Returned distance is rounded to 0.1 km. Search uses the [SQLite math functions supported by D1](https://developers.cloudflare.com/d1/sql-api/sql-statements/). A `profileId` filter addresses one opaque profile directly; it has no implicit geographic bound when coordinates are omitted, so shared profile links work outside the first catalog page. Only an explicit latitude/longitude pair adds a radius constraint.
+
+`GET /api/profile` is the authoritative source for editing one's own profile. It is independent of public filters/limits and returns the owner's hidden profile with `hidden:true`; edits still cannot unhide moderation. A signed-in user without a professional profile receives `{profile:null}`.
+
+## Invitations
+
+A task may specify `invitedProId`, identifying a visible professional other than its customer. The returned task includes `invitedProId` (null for a public task). Invitee validity is checked inside task creation as well as at validation, so concurrent moderation cannot create an invitation to a newly hidden profile. Invalid self-invitations return `INVALID_INVITATION`; missing/hidden targets return `INVITATION_UNAVAILABLE`.
+
+Invitations are private to the customer and invited professional in all normal task views. Guests and unrelated signed-in users receive 404 for their detail/action URLs and cannot discover them through either feed or reports. The invitee sees the invitation in the open feed and in `mine=true`. Only the invitee can bid, and selection also verifies that the chosen bid belongs to that invitee. These conditions are rechecked by the write statements. Invitations use the normal assignment, completion, customer-confirmation, review and daily-quota rules; no automatic assignment or completion is introduced.
+
+Individual invitation-linked reviews/work points are visible in a professional's profile only to invitation participants, even when approximate-location sharing was allowed. Aggregate ratings/counts may include these jobs without revealing task titles or participant identities. Authorized operators retain the existing explicit admin reports/disputes access; public task endpoints do not grant admin bypasses.
 
 ## State, atomicity and privacy
 
@@ -58,12 +77,13 @@ For a fresh local database after a build, the generated Wrangler config can be u
 ```sh
 npx wrangler d1 execute DB --local --config dist/server/wrangler.json --file drizzle/0000_mute_hercules.sql
 npx wrangler d1 execute DB --local --config dist/server/wrangler.json --file drizzle/0001_tidy_rattler.sql
+npx wrangler d1 execute DB --local --config dist/server/wrangler.json --file drizzle/0002_slow_alex_wilder.sql
 ```
 
 These commands are first-time setup, not rerunnable migration tracking. Use the same local state directory as the development server; the default is `.wrangler/state`. Production database identity and migration application belong to the hosting control plane. Never use `--remote` against an unverified database.
 
 ## Validation
 
-`npm test` runs the production SQL against SQLite with the generated migrations. It checks task/review ownership, session gating, cross-origin requests, quota under simultaneous requests, private messages, consent/rounding, moderation, and browser-bound one-use OAuth state with a mocked provider exchange. It does not claim a live OAuth provider test or a production deployment test. `npm run typecheck` and `npm run build` check the full app.
+`npm test` runs the production SQL against SQLite with the generated migrations. It checks anonymous field/search privacy, geographic filtering/ranking before limits, exact-ID and own-profile reads, invitation visibility/write races, task/review ownership, session gating, cross-origin requests, quota under simultaneous requests, private messages, consent/rounding, moderation, and browser-bound one-use OAuth state with a mocked provider exchange. It does not claim a live OAuth provider test or a production deployment test. `npm run typecheck` and `npm run build` check the full app.
 
-Optional actual Worker/D1 integration smoke: with an already-running, migrated local development server, run `node tests/server-http.mjs http://localhost:5173` (replace the local port). It exercises cookie sessions, profile/task/bid creation, assignment, ownership, private messaging, checkin consent, completion, review uniqueness, public work visibility, consent withdrawal and logout through HTTP. It intentionally creates one clearly labelled local QA task/review and, if absent, a local QA professional profile; it refuses remote hosts. This smoke passed against the running local Worker during implementation.
+Optional actual Worker/D1 integration smoke: with an already-running, migrated local development server, run `node tests/server-http.mjs http://localhost:5173` (replace the local port). It exercises guest teaser privacy/geographic search, authenticated full-profile access, own-profile reads, private invitation feeds, cookie sessions, profile/task/bid creation, assignment, ownership, private messaging, checkin consent, completion, review uniqueness, public work visibility, consent withdrawal and logout through HTTP. It intentionally creates one clearly labelled local QA task/review and, if absent, a local QA professional profile; it refuses remote hosts. This smoke passed against the running local Worker during implementation.

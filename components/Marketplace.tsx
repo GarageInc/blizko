@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import dynamic from "next/dynamic";
 import type {
     Profile,
@@ -24,6 +24,12 @@ import {
     distanceKm,
 } from "../lib/client/demo";
 import Icon from "./Icon";
+import { useAppRoute } from "../lib/client/use-app-route";
+import { parseRoute, routeUrl, type Dialog } from "../lib/client/navigation";
+import { uxWords, serviceMatches } from "../lib/client/ux-text";
+import { visibleProfile } from "../lib/client/guest-profile";
+import type { TaskDrafts } from "../lib/client/task-drafts";
+import { createRequestGate } from "../lib/client/request-gate";
 import { profileLocation } from "../lib/client/profile-location";
 import Modal from "./Modal";
 import TaskBoard from "./TaskBoard";
@@ -64,16 +70,7 @@ const districts = [
         center: [55.766, 37.666] as [number, number],
     },
 ];
-type ModalKind =
-    | "login"
-    | "create"
-    | "pro"
-    | "how"
-    | "area"
-    | "profile"
-    | "pricing"
-    | "report"
-    | null;
+type ModalKind = Dialog;
 interface Me {
     isAdmin?: boolean;
     user: User | null;
@@ -83,10 +80,49 @@ interface Me {
 export default function Marketplace() {
     const [lang, setLang] = useState<Lang>("ru");
     const t = dictionaries[lang];
-    const [tab, setTab] = useState<"pros" | "tasks" | "mine">("pros");
-    const [modal, setModal] = useState<ModalKind>(null);
+    const u = uxWords[lang];
+    const { route, navigate, dismiss } = useAppRoute();
+    const tab = route.tab,
+        modal = route.dialog;
+    const setTab = (tab: typeof route.tab) => {
+        navigate({ tab, dialog: null, pro: null, task: null });
+    };
+    const setModal = (dialog: Dialog) =>
+        navigate({ dialog, pro: null, task: null });
+
     const [profiles, setProfiles] = useState<Profile[]>([]);
-    const [demo, setDemo] = useState(true);
+    const [demo, setDemo] = useState(false);
+    const [identityReady, setIdentityReady] = useState(false);
+    const [returnTask, setReturnTask] = useState<string | null>(null);
+    const [ownProfile, setOwnProfile] = useState<Profile | null>(null);
+    const [ownProfileActor, setOwnProfileActor] = useState<string | null>(null);
+    const identityGate = useRef(createRequestGate());
+    const [detailLoading, setDetailLoading] = useState(false);
+    const [detailProfile, setDetailProfile] = useState<Profile | null>(null);
+    const [invitedProId, setInvitedProId] = useState<string | null>(null);
+    const [taskDraft, setTaskDraft] = useState<Record<string, string>>({});
+    const [profileDirty, setProfileDirty] = useState(false);
+    const [profileDraft, setProfileDraft] = useState<Record<string, string>>(
+        {},
+    );
+    const taskDrafts = useRef<TaskDrafts>(new Map());
+    useEffect(() => {
+        const protect = (event: BeforeUnloadEvent) => {
+            if (
+                !profileDirty &&
+                !Object.keys(taskDraft).length &&
+                ![...taskDrafts.current.values()].some(
+                    (d) => d.message || d.bidMessage || d.comment || d.price,
+                )
+            )
+                return;
+            event.preventDefault();
+            event.returnValue = "";
+        };
+        window.addEventListener("beforeunload", protect);
+        return () => window.removeEventListener("beforeunload", protect);
+    }, [profileDirty, taskDraft]);
+    const profileGate = useRef(createRequestGate());
     const [ready, setReady] = useState(false);
     const [loadError, setLoadError] = useState("");
     const [me, setMe] = useState<Me>({
@@ -94,56 +130,123 @@ export default function Marketplace() {
         bidsToday: 0,
         dailyBidLimit: 10,
     });
+    const actorRef = useRef(me.user?.id);
+    actorRef.current = me.user?.id;
     const [providers, setProviders] = useState<AuthProvider[]>([]);
     const [demoAvailable, setDemoAvailable] = useState(false);
     const [chatgptAvailable, setChatgptAvailable] = useState(false);
-    const [category, setCategory] = useState<string>("all");
+    const category = route.category;
+    const setCategory = (category: string) =>
+        navigate({ category: category as typeof route.category });
     const [query, setQuery] = useState("");
-    const [search, setSearch] = useState("");
-    const [onlyAvailable, setOnlyAvailable] = useState(false);
-    const [onlyVerified, setOnlyVerified] = useState(false);
-    const [sort, setSort] = useState("distance");
-    const [center, setCenter] = useState<[number, number]>(defaultCenter);
-    const [districtIndex, setDistrictIndex] = useState(0);
+    const search = route.q;
+    const setSearch = (q: string) => navigate({ q });
+    const onlyAvailable = route.available;
+    const setOnlyAvailable = (available: boolean) => navigate({ available });
+    const onlyVerified = route.verified;
+    const setOnlyVerified = (verified: boolean) => navigate({ verified });
+    const sort = route.sort;
+    const setSort = (sort: string) =>
+        navigate({ sort: sort as typeof route.sort });
+    const center: [number, number] =
+        route.lat !== null && route.lng !== null
+            ? [route.lat, route.lng]
+            : districts[route.district]?.center || defaultCenter;
+    const setCenter = (point: [number, number]) =>
+        navigate({ lat: point[0], lng: point[1] }, true);
+    const districtIndex = route.district;
+    const setDistrictIndex = (district: number) => navigate({ district }, true);
     const [profileCoords, setProfileCoords] = useState<[number, number] | null>(
         null,
     );
-    const [selected, setSelected] = useState<string | null>("demo-1");
+    const [selected, setSelected] = useState<string | null>(null);
     const [reviews, setReviews] = useState<Review[]>([]);
     const [works, setWorks] = useState<WorkPoint[]>([]);
-    const [mobileView, setMobileView] = useState<"list" | "map">("list");
+    const mobileView = route.view;
+    const setMobileView = (view: "map" | "list") => navigate({ view });
     const [toast, setToast] = useState("");
     const [busy, setBusy] = useState(false);
     const [formError, setFormError] = useState("");
     const [taskRefresh, setTaskRefresh] = useState(0);
     const close = useCallback(() => {
-        setModal(null);
+        if (modal === "pro") {
+            setProfileDraft({});
+            setProfileDirty(false);
+        }
+        dismiss();
         setFormError("");
-    }, []);
+    }, [dismiss, modal]);
     const notify = useCallback((s: string) => setToast(s), []);
     const refreshMe = useCallback(async () => {
+        const current = identityGate.current.begin();
         try {
-            setMe(await api<Me>("/me"));
-        } catch {}
-    }, []);
-    const loadProfiles = useCallback(async () => {
-        setLoadError("");
-        try {
-            const r = await api<{ profiles: Profile[] }>("/profiles");
-            setProfiles(r.profiles);
-            if (r.profiles.length) {
-                setDemo(false);
-                setSelected(r.profiles[0].id);
-            }
-        } catch (e) {
-            setLoadError((e as Error).message);
+            const identity = await api<Me>("/me");
+            if (current()) setMe(identity);
+        } catch {
         } finally {
-            setReady(true);
+            if (current()) setIdentityReady(true);
         }
     }, []);
+    const loadProfiles = useCallback(async () => {
+        const current = profileGate.current.begin();
+        setLoadError("");
+        try {
+            const params = new URLSearchParams({
+                lat: String(center[0]),
+                lng: String(center[1]),
+                radiusKm: "30",
+                sort,
+            });
+            if (search.trim()) params.set("q", search.trim());
+            if (category !== "all") params.set("category", category);
+            if (onlyAvailable) params.set("available", "true");
+            if (onlyVerified) params.set("verified", "true");
+            const r = await api<{ profiles: Profile[] }>(`/profiles?${params}`);
+            if (current()) setProfiles(r.profiles);
+        } catch (e) {
+            if (current()) setLoadError((e as Error).message);
+        } finally {
+            if (current()) setReady(true);
+        }
+    }, [
+        center[0],
+        center[1],
+        category,
+        onlyAvailable,
+        onlyVerified,
+        sort,
+        me.user?.id,
+        search,
+    ]);
+    useEffect(() => {
+        void loadProfiles();
+    }, [loadProfiles]);
+    useEffect(() => {
+        setOwnProfile(null);
+        taskDrafts.current.clear();
+        setTaskDraft({});
+        setProfileDraft({});
+        setProfileDirty(false);
+        let stale = false;
+        if (me.user)
+            void api<{ profile: Profile | null }>("/profile")
+                .then((r) => {
+                    if (!stale) {
+                        setOwnProfile(r.profile);
+                        setOwnProfileActor(me.user?.id || null);
+                    }
+                })
+                .catch(() => {});
+        return () => {
+            stale = true;
+        };
+    }, [me.user?.id]);
+    useEffect(() => {
+        if (route.pro) setSelected(route.pro);
+        setQuery(route.q);
+    }, [route.pro, route.q]);
     useEffect(() => {
         setLang(detectLanguage());
-        void loadProfiles();
         void refreshMe();
         void api<{
             providers: AuthProvider[];
@@ -156,7 +259,7 @@ export default function Marketplace() {
                 setChatgptAvailable(r.chatgptAvailable);
             })
             .catch(() => {});
-    }, [loadProfiles, refreshMe]);
+    }, [refreshMe]);
     useEffect(() => {
         document.documentElement.lang = lang;
         document.title = `${t.brand} — ${t.title} ${t.title2}`;
@@ -170,14 +273,18 @@ export default function Marketplace() {
         const code = new URLSearchParams(location.search).get("authError");
         if (code) {
             setToast(errorText(code, t));
-            history.replaceState({}, "", location.pathname);
+            const url = new URL(location.href);
+            url.searchParams.delete("authError");
+            history.replaceState({}, "", url.pathname + url.search);
         }
     }, [t]);
     useEffect(() => {
         setFormError("");
     }, [modal]);
     const shown = useMemo(() => {
-        const source = demo ? demoProfiles(t) : profiles;
+        const source = (demo ? demoProfiles(t) : profiles).map((p) =>
+            visibleProfile(p, Boolean(me.user), lang),
+        );
         const q = search.toLocaleLowerCase(lang);
         return source
             .map((p) => ({
@@ -191,9 +298,11 @@ export default function Marketplace() {
                     (!onlyVerified || p.completedCount > 0) &&
                     (p.distanceKm || 0) <= 30 &&
                     (!q ||
-                        `${p.name} ${p.bio} ${p.area} ${t[p.category as "plumbing"] || p.category}`
-                            .toLocaleLowerCase(lang)
-                            .includes(q)),
+                        serviceMatches(p.category, q) ||
+                        (Boolean(me.user) &&
+                            `${p.name} ${p.bio} ${p.area}`
+                                .toLocaleLowerCase(lang)
+                                .includes(q))),
             )
             .sort((a, b) =>
                 sort === "rating"
@@ -210,16 +319,43 @@ export default function Marketplace() {
         onlyAvailable,
         onlyVerified,
         center,
+        me.user,
         sort,
     ]);
-    const allProfiles = demo ? demoProfiles(t) : profiles;
-    const selectedProfile = allProfiles.find((p) => p.id === selected) || null;
+    const allProfiles = (demo ? demoProfiles(t) : profiles).map((p) =>
+        visibleProfile(p, Boolean(me.user), lang),
+    );
+    const selectedProfile =
+        detailProfile?.id === selected
+            ? visibleProfile(detailProfile, Boolean(me.user), lang)
+            : allProfiles.find((p) => p.id === selected) || null;
     useEffect(() => {
         setReviews([]);
         setWorks([]);
+        setDetailProfile(null);
+        setDetailLoading(Boolean(selected && !demo));
         if (!selected || demo) {
-            if (demo) setReviews(demoReviews(t));
+            if (demo && me.user) setReviews(demoReviews(t));
+            setDetailLoading(false);
             return;
+        }
+        if (!me.user) {
+            let stale = false;
+            api<{ profiles: Profile[] }>(
+                `/profiles?profileId=${encodeURIComponent(selected)}`,
+            )
+                .then((r) => {
+                    if (!stale) {
+                        setDetailProfile(r.profiles[0] || null);
+                        setDetailLoading(false);
+                    }
+                })
+                .catch(() => {
+                    if (!stale) setDetailLoading(false);
+                });
+            return () => {
+                stale = true;
+            };
         }
         let stale = false;
         api<{ profile: Profile; reviews: Review[]; works: WorkPoint[] }>(
@@ -227,31 +363,63 @@ export default function Marketplace() {
         )
             .then((r) => {
                 if (!stale) {
+                    setDetailProfile(r.profile);
+                    setDetailLoading(false);
                     setReviews(r.reviews);
                     setWorks(r.works || []);
                 }
             })
             .catch((e) => {
-                if (!stale) notify(errorText((e as Error).message, t));
+                if (!stale) {
+                    setDetailLoading(false);
+                    notify(errorText((e as Error).message, t));
+                }
             });
         return () => {
             stale = true;
         };
-    }, [selected, demo, t, notify, profiles]);
+    }, [selected, demo, t, notify, profiles, me.user?.id]);
     function switchLanguage(next: Lang) {
         setLang(next);
         try {
             localStorage.setItem("blizko:language", next);
         } catch {}
     }
-    function requireAuth(next: ModalKind, taskCategory?: Category) {
+    function requireAuth(
+        next: ModalKind,
+        taskCategory?: Category,
+        invitation?: string | null,
+    ) {
+        const target = invitation === undefined ? invitedProId : invitation;
+        if (next === "create" && invitation !== undefined)
+            setInvitedProId(invitation);
         if (next === "create" && taskCategory) setCategory(taskCategory);
-        if (next === "pro") setProfileCoords(null);
+        if (next === "pro") {
+            if (!Object.keys(profileDraft).length) setProfileCoords(null);
+            setReturnTask(null);
+            setProfileDirty(Boolean(Object.keys(profileDraft).length));
+        }
         if (me.user) setModal(next);
         else {
-            if (next === "create" || next === "pro") {
+            try {
+                sessionStorage.setItem(
+                    "blizko:return-route",
+                    routeUrl(location.search, route),
+                );
+            } catch {}
+            if (next === "create" || next === "pro" || next === "profile") {
                 try {
                     sessionStorage.setItem("blizko:intent", next);
+                    if (next === "pro" && route.task)
+                        sessionStorage.setItem(
+                            "blizko:return-task",
+                            route.task,
+                        );
+                    if (selected)
+                        sessionStorage.setItem("blizko:selected-pro", selected);
+                    if (target)
+                        sessionStorage.setItem("blizko:invited-pro", target);
+                    else sessionStorage.removeItem("blizko:invited-pro");
                     if (next === "create")
                         sessionStorage.setItem(
                             "blizko:task-category",
@@ -272,12 +440,40 @@ export default function Marketplace() {
             sessionStorage.removeItem("blizko:task-category");
             if (taskCategory && categories.some((c) => c === taskCategory))
                 setCategory(taskCategory);
-            if (intent === "create" || intent === "pro") setModal(intent);
+            const pendingTask = sessionStorage.getItem("blizko:return-task");
+            sessionStorage.removeItem("blizko:return-task");
+            if (pendingTask) setReturnTask(pendingTask);
+            const previous = sessionStorage.getItem("blizko:return-route");
+            sessionStorage.removeItem("blizko:return-route");
+            const pro = sessionStorage.getItem("blizko:selected-pro");
+            sessionStorage.removeItem("blizko:selected-pro");
+            const invited = sessionStorage.getItem("blizko:invited-pro");
+            sessionStorage.removeItem("blizko:invited-pro");
+            if (invited) setInvitedProId(invited);
+            if (previous)
+                navigate({
+                    ...parseRoute(previous.split("?")[1] || ""),
+                    dialog: null,
+                    pro: null,
+                });
+            if (intent === "profile" && pro) {
+                setSelected(pro);
+                navigate({ dialog: "profile", pro });
+            } else if (intent === "create" || intent === "pro")
+                navigate({ dialog: intent, pro: null, task: null });
         } catch {}
     }, [me.user?.id, ready]);
+    useEffect(() => {
+        if (
+            identityReady &&
+            !me.user &&
+            (modal === "create" || modal === "pro" || modal === "report")
+        )
+            requireAuth(modal);
+    }, [identityReady, me.user?.id, modal]);
     function selectProfile(id: string) {
         setSelected(id);
-        setModal("profile");
+        navigate({ dialog: "profile", pro: id, task: null });
     }
     async function submit(
         e: React.FormEvent<HTMLFormElement>,
@@ -287,9 +483,17 @@ export default function Marketplace() {
         e.preventDefault();
         const form = new FormData(e.currentTarget);
         const values = Object.fromEntries(form.entries());
+        const actorId = me.user?.id;
         setBusy(true);
         setFormError("");
         try {
+            const selectedArea =
+                districts.find(
+                    (d) =>
+                        d.ru === values.area ||
+                        d.en === values.area ||
+                        d.de === values.area,
+                )?.center || center;
             const body =
                 path === "/profile"
                     ? {
@@ -311,16 +515,50 @@ export default function Marketplace() {
                           category: values.category,
                           budget: values.budget ? Number(values.budget) : null,
                           area: values.area,
-                          lat: center[0],
-                          lng: center[1],
+                          lat: selectedArea[0],
+                          lng: selectedArea[1],
+                          invitedProId,
                       };
-            await api(path, { method, body: JSON.stringify(body) });
-            close();
+            const result = await api<{ task?: { id: string } }>(path, {
+                method,
+                body: JSON.stringify(body),
+            });
+            navigate({ dialog: null, pro: null }, true);
+            setProfileDirty(false);
             notify(path === "/profile" ? t.profileSaved : t.taskCreated);
-            await refreshMe();
-            await loadProfiles();
+            void refreshMe();
+            void loadProfiles();
+            if (path === "/profile") {
+                setProfileDraft({});
+                void api<{ profile: Profile | null }>("/profile")
+                    .then((own) => {
+                        if (actorRef.current === actorId) {
+                            setOwnProfile(own.profile);
+                            setOwnProfileActor(actorId || null);
+                        }
+                    })
+                    .catch(() => {});
+                setTaskRefresh((n) => n + 1);
+                if (returnTask) {
+                    navigate(
+                        { task: returnTask, dialog: null, pro: null },
+                        true,
+                    );
+                    setReturnTask(null);
+                } else if (!userProfile)
+                    navigate(
+                        { tab: "tasks", dialog: null, task: null, pro: null },
+                        true,
+                    );
+            }
             if (path === "/tasks") {
-                setTab("mine");
+                setTaskDraft({});
+                setInvitedProId(null);
+                navigate(
+                    { tab: "mine", dialog: null, pro: null, task: null },
+                    true,
+                );
+                if (result.task) navigate({ task: result.task.id });
                 setTaskRefresh((n) => n + 1);
             }
         } catch (e) {
@@ -334,7 +572,7 @@ export default function Marketplace() {
         try {
             await post("/auth/demo", { role });
             await refreshMe();
-            close();
+            navigate({ dialog: null, pro: null }, true);
         } catch (e) {
             setFormError(errorText((e as Error).message, t));
         } finally {
@@ -353,9 +591,16 @@ export default function Marketplace() {
                     p.coords.longitude,
                 ];
                 if (closeAfter) {
-                    setCenter(point);
-                    setDistrictIndex(-1);
-                    close();
+                    navigate(
+                        {
+                            lat: point[0],
+                            lng: point[1],
+                            district: -1,
+                            dialog: null,
+                            pro: null,
+                        },
+                        true,
+                    );
                 } else {
                     setProfileCoords(point);
                     notify(t.locationUpdated);
@@ -364,6 +609,23 @@ export default function Marketplace() {
             () => notify(t.geoDenied),
             { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
         );
+    }
+    async function shareLink(kind: "pro" | "task", id: string) {
+        const url = new URL(location.href);
+        url.search =
+            kind === "pro"
+                ? new URLSearchParams({ pro: id }).toString()
+                : new URLSearchParams({ tab: "tasks", task: id }).toString();
+        try {
+            if (navigator.share)
+                await navigator.share({ title: t.brand, url: url.href });
+            else {
+                await navigator.clipboard.writeText(url.href);
+                notify(u.copied);
+            }
+        } catch (error) {
+            if ((error as Error).name !== "AbortError") notify(u.copyFailed);
+        }
     }
     const money = (v: number) =>
         new Intl.NumberFormat(lang, {
@@ -381,9 +643,14 @@ export default function Marketplace() {
               : lang === "de"
                 ? "Moskau"
                 : "Moscow";
-    const userProfile = profiles.find((p) => p.userId === me.user?.id);
+    const userProfile =
+        (ownProfileActor === me.user?.id ? ownProfile : null) ||
+        profiles.find((p) => p.userId === me.user?.id);
     return (
-        <div className="app">
+        <div className={`app page-${tab}`}>
+            <a className="skip-link" href="#main-content">
+                {u.skip}
+            </a>
             <header className="site-header">
                 <a className="wordmark" href="/" aria-label="Blizko">
                     <span className="brand-symbol">
@@ -440,9 +707,7 @@ export default function Marketplace() {
                     </button>
                     <button
                         className="login-button"
-                        onClick={() =>
-                            me.user ? setTab("mine") : setModal("login")
-                        }
+                        onClick={() => setTab("mine")}
                     >
                         <Icon name="user" size={17} />
                         <span>
@@ -451,150 +716,161 @@ export default function Marketplace() {
                     </button>
                 </div>
             </header>
-            <main>
-                <section className="hero">
-                    <div className="hero-copy">
-                        <p className="eyebrow">
-                            <span className="tiny-star">✳</span>
-                            {t.eyebrow}
-                        </p>
-                        <h1>
-                            {t.title}
-                            <br />
-                            <span>{t.title2}</span>
-                            <svg
-                                className="hero-scribble"
-                                width="72"
-                                height="68"
-                                viewBox="0 0 72 68"
-                                fill="none"
-                                aria-hidden="true"
-                            >
-                                <path
-                                    d="m10 51 34-34M33 6l15 7 11-3M52 43l15-5M27 62l9-14"
-                                    stroke="currentColor"
-                                    strokeWidth="3"
-                                    strokeLinecap="round"
-                                />
-                            </svg>
-                        </h1>
-                        <p className="hero-subtitle">{t.subtitle}</p>
-                    </div>
-                    <div className="hero-side">
-                        <span className="zero">
-                            0<span>%</span>
-                        </span>
-                        <div>
-                            <h3>{t.free}</h3>
-                            <p>{t.freeSub}</p>
-                            <button onClick={() => setModal("pricing")}>
-                                {t.future}
-                                <Icon name="arrow" size={15} />
-                            </button>
-                        </div>
-                        <span className="hero-stamp">
-                            <Icon name="leaf" size={26} />
-                        </span>
-                    </div>
-                </section>
-                <div className="search-and-create">
-                    <form
-                        className="search-bar"
-                        onSubmit={(e) => {
-                            e.preventDefault();
-                            setSearch(query);
-                            setTab("pros");
-                        }}
-                    >
-                        <div className="search-field">
-                            <Icon name="search" size={22} />
-                            <input
-                                aria-label={t.search}
-                                placeholder={t.search}
-                                value={query}
-                                onChange={(e) => setQuery(e.target.value)}
-                            />
-                            {query && (
-                                <button
-                                    className="icon-button"
-                                    type="button"
-                                    aria-label={t.reset}
-                                    onClick={() => {
-                                        setQuery("");
-                                        setSearch("");
-                                    }}
-                                >
-                                    <Icon name="close" size={16} />
-                                </button>
-                            )}
-                        </div>
-                        <button
-                            type="button"
-                            className="location-field"
-                            onClick={() => setModal("area")}
-                        >
-                            <Icon name="pin" size={19} />
-                            <span>
-                                {cityName}
-                                <small>{areaName}</small>
-                            </span>
-                            <Icon name="chevron" size={14} />
-                        </button>
-                        <button className="search-submit" aria-label={t.find}>
-                            <Icon name="arrow" size={22} />
-                        </button>
-                    </form>
-                    <button
-                        className="create-task-button"
-                        onClick={() => requireAuth("create")}
-                    >
-                        <span className="create-plus">
-                            <Icon name="plus" size={24} />
-                        </span>
-                        <span>
-                            <strong>{t.create}</strong>
-                            <small>{t.createSub}</small>
-                        </span>
-                        <Icon name="arrow" size={19} />
-                    </button>
-                </div>
-                <div className="category-row">
-                    <div className="category-pills">
-                        <button
-                            className={category === "all" ? "active" : ""}
-                            onClick={() => {
-                                setCategory("all");
-                                setTab("pros");
-                            }}
-                        >
-                            <Icon name="grid" size={17} />
-                            {t.all}
-                        </button>
-                        {categories.map((c) => (
-                            <button
-                                className={category === c ? "active" : ""}
-                                key={c}
-                                onClick={() => {
-                                    setCategory(c);
+            <main id="main-content">
+                {tab === "pros" && (
+                    <>
+                        <section className="hero">
+                            <div className="hero-copy">
+                                <p className="eyebrow">
+                                    <span className="tiny-star">✳</span>
+                                    {t.eyebrow}
+                                </p>
+                                <h1>
+                                    {t.nearby}
+                                    <svg
+                                        className="hero-scribble"
+                                        width="72"
+                                        height="68"
+                                        viewBox="0 0 72 68"
+                                        fill="none"
+                                        aria-hidden="true"
+                                    >
+                                        <path
+                                            d="m10 51 34-34M33 6l15 7 11-3M52 43l15-5M27 62l9-14"
+                                            stroke="currentColor"
+                                            strokeWidth="3"
+                                            strokeLinecap="round"
+                                        />
+                                    </svg>
+                                </h1>
+                                <p className="hero-subtitle">{u.searchHelp}</p>
+                            </div>
+                            <div className="hero-side">
+                                <span className="zero">
+                                    0<span>%</span>
+                                </span>
+                                <div>
+                                    <h3>{t.free}</h3>
+                                    <p>{t.freeSub}</p>
+                                    <button onClick={() => setModal("pricing")}>
+                                        {t.future}
+                                        <Icon name="arrow" size={15} />
+                                    </button>
+                                </div>
+                                <span className="hero-stamp">
+                                    <Icon name="leaf" size={26} />
+                                </span>
+                            </div>
+                        </section>
+                        <div className="search-and-create">
+                            <form
+                                className="search-bar"
+                                onSubmit={(e) => {
+                                    e.preventDefault();
+                                    setSearch(query);
                                     setTab("pros");
                                 }}
                             >
-                                <Icon name={c} size={18} />
-                                {t[c]}
+                                <div className="search-field">
+                                    <Icon name="search" size={22} />
+                                    <input
+                                        aria-label={t.search}
+                                        placeholder={t.search}
+                                        value={query}
+                                        onChange={(e) =>
+                                            setQuery(e.target.value)
+                                        }
+                                    />
+                                    {query && (
+                                        <button
+                                            className="icon-button"
+                                            type="button"
+                                            aria-label={t.reset}
+                                            onClick={() => {
+                                                setQuery("");
+                                                setSearch("");
+                                            }}
+                                        >
+                                            <Icon name="close" size={16} />
+                                        </button>
+                                    )}
+                                </div>
+                                <button
+                                    type="button"
+                                    className="location-field"
+                                    onClick={() => setModal("area")}
+                                >
+                                    <Icon name="pin" size={19} />
+                                    <span>
+                                        {cityName}
+                                        <small>{areaName}</small>
+                                    </span>
+                                    <Icon name="chevron" size={14} />
+                                </button>
+                                <button
+                                    className="search-submit"
+                                    aria-label={t.find}
+                                >
+                                    <Icon name="arrow" size={22} />
+                                </button>
+                            </form>
+                            <button
+                                className="create-task-button"
+                                onClick={() => {
+                                    requireAuth("create", undefined, null);
+                                }}
+                            >
+                                <span className="create-plus">
+                                    <Icon name="plus" size={24} />
+                                </span>
+                                <span>
+                                    <strong>{t.create}</strong>
+                                    <small>{t.createSub}</small>
+                                </span>
+                                <Icon name="arrow" size={19} />
                             </button>
-                        ))}
-                    </div>
-                    <button
-                        className="my-tasks-link"
-                        onClick={() =>
-                            me.user ? setTab("mine") : setModal("login")
-                        }
-                    >
-                        <Icon name="bag" size={17} />
-                        {t.myTasks}
-                        {me.user && <span className="count">↗</span>}
-                    </button>
-                </div>
+                        </div>
+                        <div className="category-row">
+                            <div className="category-pills">
+                                <button
+                                    className={
+                                        category === "all" ? "active" : ""
+                                    }
+                                    onClick={() => {
+                                        setCategory("all");
+                                        setTab("pros");
+                                    }}
+                                >
+                                    <Icon name="grid" size={17} />
+                                    {t.all}
+                                </button>
+                                {categories.map((c) => (
+                                    <button
+                                        className={
+                                            category === c ? "active" : ""
+                                        }
+                                        key={c}
+                                        onClick={() => {
+                                            setCategory(c);
+                                            setTab("pros");
+                                        }}
+                                    >
+                                        <Icon name={c} size={18} />
+                                        {t[c]}
+                                    </button>
+                                ))}
+                            </div>
+                            <button
+                                className="my-tasks-link"
+                                onClick={() => setTab("mine")}
+                            >
+                                <Icon name="bag" size={17} />
+                                {t.myTasks}
+                                {me.user && <span className="count">↗</span>}
+                            </button>
+                        </div>
+                    </>
+                )}
                 {me.user?.role === "pro" && (
                     <div className="quota-bar">
                         <span>
@@ -605,7 +881,15 @@ export default function Marketplace() {
                             </b>{" "}
                             {t.daily}
                         </span>
-                        <span>{t.resets}</span>
+                        <span>
+                            {u.localReset}:{" "}
+                            {new Date(
+                                new Date().setUTCHours(24, 0, 0, 0),
+                            ).toLocaleTimeString(lang, {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                            })}
+                        </span>
                         <button onClick={() => setModal("pricing")}>
                             {t.paidTitle}
                             <Icon name="arrow" size={14} />
@@ -614,6 +898,22 @@ export default function Marketplace() {
                 )}
                 {tab === "pros" ? (
                     <>
+                        {!me.user && (
+                            <div className="guest-access-note">
+                                <Icon name="shield" size={19} />
+                                <p>
+                                    <strong>{u.guestTitle}</strong>
+                                    <span>{u.guestNote}</span>
+                                </p>
+                                <button
+                                    className="text-button"
+                                    onClick={() => requireAuth("login")}
+                                >
+                                    {t.login}
+                                    <Icon name="arrow" size={16} />
+                                </button>
+                            </div>
+                        )}
                         <div className="results-toolbar">
                             <div className="toggle-filters">
                                 <label className="switch-label">
@@ -909,12 +1209,14 @@ export default function Marketplace() {
                             </section>
                             <section className="map-panel">
                                 <LocalMap
+                                    key={me.user?.id || "guest"}
                                     profiles={shown}
                                     selected={selected}
                                     center={center}
                                     onSelect={selectProfile}
                                     t={t}
                                     works={
+                                        me.user &&
                                         shown.some((p) => p.id === selected)
                                             ? works
                                             : []
@@ -938,30 +1240,47 @@ export default function Marketplace() {
                         lang={lang}
                         user={me.user}
                         mine={tab === "mine"}
-                        onAuth={() => setModal("login")}
+                        onAuth={() => requireAuth("login")}
                         notify={notify}
                         onQuota={() => {
                             void refreshMe();
                             void loadProfiles();
                         }}
                         refreshKey={taskRefresh}
+                        drafts={taskDrafts.current}
+                        selectedTaskId={route.task}
+                        onSelectTask={(task) =>
+                            task
+                                ? navigate({ task, dialog: null, pro: null })
+                                : dismiss()
+                        }
+                        onCreate={() => {
+                            requireAuth("create", undefined, null);
+                        }}
+                        onProfileSetup={() => {
+                            requireAuth("pro");
+                            setReturnTask(route.task);
+                        }}
+                        onShare={(id) => void shareLink("task", id)}
                     />
                 )}
-                <section className="bottom-strip">
-                    <div className="bottom-copy">
-                        <span className="bottom-icon">
-                            <Icon name="message" size={24} />
-                        </span>
-                        <p>
-                            <strong>{t.direct}</strong>
-                            <span>{t.contactHint}</span>
-                        </p>
-                    </div>
-                    <button onClick={() => setModal("how")}>
-                        {t.how}
-                        <Icon name="arrow" size={18} />
-                    </button>
-                </section>
+                {tab === "pros" && (
+                    <section className="bottom-strip">
+                        <div className="bottom-copy">
+                            <span className="bottom-icon">
+                                <Icon name="message" size={24} />
+                            </span>
+                            <p>
+                                <strong>{t.direct}</strong>
+                                <span>{t.contactHint}</span>
+                            </p>
+                        </div>
+                        <button onClick={() => setModal("how")}>
+                            {t.how}
+                            <Icon name="arrow" size={18} />
+                        </button>
+                    </section>
+                )}
             </main>
             <footer>
                 <a href="/" className="footer-brand">
@@ -1010,9 +1329,7 @@ export default function Marketplace() {
                 </button>
                 <button
                     className={tab === "mine" ? "active" : ""}
-                    onClick={() =>
-                        me.user ? setTab("mine") : requireAuth("login")
-                    }
+                    onClick={() => setTab("mine")}
                 >
                     <Icon name="message" size={20} />
                     <span>{t.myTasks}</span>
@@ -1060,8 +1377,19 @@ export default function Marketplace() {
                     }
                     closeLabel={t.close}
                     onClose={close}
+                    backLabel={u.back}
+                    hasUnsavedChanges={modal === "pro" && profileDirty}
+                    discardText={{
+                        title: u.discard,
+                        note: u.discardNote,
+                        keep: u.keepEditing,
+                        discard: u.discardYes,
+                    }}
                     wide={modal === "profile" || modal === "how"}
                 >
+                    {(modal === "create" || modal === "pro") && !me.user && (
+                        <p className="empty-state">{t.loading}</p>
+                    )}
                     {modal === "login" && (
                         <div className="auth-content">
                             <div className="modal-symbol">
@@ -1073,69 +1401,68 @@ export default function Marketplace() {
                                 {(lang === "ru"
                                     ? ["yandex", "vk", "google", "x"]
                                     : ["google", "x", "yandex", "vk"]
-                                ).map((id) => {
-                                    const p = providers.find(
-                                        (p) => p.id === id,
-                                    );
-                                    return p?.available ? (
+                                )
+                                    .map((id) =>
+                                        providers.find(
+                                            (p) => p.id === id && p.available,
+                                        ),
+                                    )
+                                    .filter((p): p is AuthProvider =>
+                                        Boolean(p),
+                                    )
+                                    .map((p) => (
                                         <a
-                                            key={id}
-                                            className={`oauth-button provider-${id}`}
+                                            key={p.id}
+                                            className={`oauth-button provider-${p.id}`}
                                             href={p.url}
                                             target="_top"
                                         >
                                             <span className="provider-symbol">
-                                                {id === "yandex"
+                                                {p.id === "yandex"
                                                     ? "Я"
-                                                    : id === "google"
+                                                    : p.id === "google"
                                                       ? "G"
-                                                      : id === "vk"
+                                                      : p.id === "vk"
                                                         ? "VK"
                                                         : "𝕏"}
                                             </span>
                                             {p.name}
                                             <Icon name="arrow" size={18} />
                                         </a>
-                                    ) : (
-                                        <div
-                                            key={id}
-                                            className="oauth-button disabled"
-                                            aria-disabled="true"
-                                        >
-                                            <span className="provider-symbol">
-                                                {id === "yandex"
-                                                    ? "Я"
-                                                    : id === "google"
-                                                      ? "G"
-                                                      : id === "vk"
-                                                        ? "VK"
-                                                        : "𝕏"}
-                                            </span>
-                                            <span>
-                                                {p?.name ||
-                                                    {
-                                                        yandex: "Yandex",
-                                                        google: "Google",
-                                                        vk: "VK",
-                                                        x: "X",
-                                                    }[id]}
-                                            </span>
-                                            <small>{t.notConfigured}</small>
-                                        </div>
-                                    );
-                                })}
+                                    ))}
                             </div>
-                            <p className="small muted">{t.authSetup}</p>
+                            {!providers.some((p) => p.available) &&
+                                !chatgptAvailable && (
+                                    <div className="notice">
+                                        {u.loginUnavailable}
+                                    </div>
+                                )}
                             {chatgptAvailable && (
                                 <a
                                     className="outline-button full"
-                                    href="/signin-with-chatgpt?return_to=/"
+                                    href={`/signin-with-chatgpt?return_to=${encodeURIComponent(routeUrl(location.search, { ...route, dialog: null, pro: null }))}`}
                                     target="_top"
                                 >
                                     {t.chatgpt}
                                     <Icon name="arrow" size={16} />
                                 </a>
                             )}
+                            <button
+                                className="text-button full"
+                                onClick={() =>
+                                    navigate(
+                                        {
+                                            tab: "pros",
+                                            dialog: null,
+                                            pro: null,
+                                            task: null,
+                                        },
+                                        true,
+                                    )
+                                }
+                            >
+                                {u.returnMap}
+                            </button>
                             {demoAvailable && (
                                 <div className="local-demo">
                                     <span>{t.localDemo}</span>
@@ -1166,11 +1493,51 @@ export default function Marketplace() {
                             )}
                         </div>
                     )}
-                    {modal === "create" && (
+                    {modal === "create" && me.user && (
                         <>
                             <h2>{t.create}</h2>
                             <p className="muted">{t.createSub}</p>
-                            <form onSubmit={(e) => void submit(e, "/tasks")}>
+                            {Object.keys(taskDraft).length > 0 && (
+                                <p className="draft-note">
+                                    <Icon name="check" size={15} />
+                                    {u.draft}
+                                </p>
+                            )}
+                            {invitedProId && (
+                                <div className="notice invitation-note">
+                                    <Icon name="user" />
+                                    <div>
+                                        <strong>
+                                            {u.invited}
+                                            {selectedProfile &&
+                                            selectedProfile.id === invitedProId
+                                                ? ` · ${selectedProfile.name}`
+                                                : ""}
+                                        </strong>
+                                        <p>{u.inviteNote}</p>
+                                        <button
+                                            className="text-button"
+                                            onClick={() =>
+                                                setInvitedProId(null)
+                                            }
+                                        >
+                                            {u.publicInstead}
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                            <form
+                                onChange={(e) =>
+                                    setTaskDraft(
+                                        Object.fromEntries(
+                                            new FormData(
+                                                e.currentTarget,
+                                            ).entries(),
+                                        ) as Record<string, string>,
+                                    )
+                                }
+                                onSubmit={(e) => void submit(e, "/tasks")}
+                            >
                                 <label>
                                     {t.taskTitle}
                                     <input
@@ -1178,7 +1545,9 @@ export default function Marketplace() {
                                         name="title"
                                         minLength={5}
                                         maxLength={120}
-                                        placeholder={t.exampleWork}
+                                        placeholder={u.titleExample}
+                                        defaultValue={taskDraft.title}
+                                        autoComplete="off"
                                     />
                                 </label>
                                 <label>
@@ -1186,9 +1555,12 @@ export default function Marketplace() {
                                     <select
                                         name="category"
                                         defaultValue={
-                                            category === "all"
-                                                ? "plumbing"
-                                                : category
+                                            invitedProId
+                                                ? category
+                                                : taskDraft.category ||
+                                                  (category === "all"
+                                                      ? "plumbing"
+                                                      : category)
                                         }
                                     >
                                         {categories.map((c) => (
@@ -1205,18 +1577,29 @@ export default function Marketplace() {
                                         required
                                         minLength={10}
                                         maxLength={4000}
-                                        placeholder={t.descriptionPlaceholder}
+                                        placeholder={u.descriptionExample}
+                                        defaultValue={taskDraft.description}
                                     />
                                 </label>
                                 <div className="form-row">
                                     <label>
                                         {t.area}
-                                        <input
-                                            name="area"
-                                            defaultValue={areaName}
-                                            required
-                                            minLength={2}
-                                            maxLength={120}
+                                        <AreaSelect
+                                            value={taskDraft.area || areaName}
+                                            lang={lang}
+                                            onSelect={(value) => {
+                                                const district = districts.find(
+                                                    (d) => d[lang] === value,
+                                                );
+                                                if (district) {
+                                                    setCenter(district.center);
+                                                    setDistrictIndex(
+                                                        districts.indexOf(
+                                                            district,
+                                                        ),
+                                                    );
+                                                }
+                                            }}
                                         />
                                     </label>
                                     <label>
@@ -1227,6 +1610,8 @@ export default function Marketplace() {
                                             min="0"
                                             max="10000000"
                                             placeholder="—"
+                                            inputMode="decimal"
+                                            defaultValue={taskDraft.budget}
                                         />
                                     </label>
                                 </div>
@@ -1249,11 +1634,21 @@ export default function Marketplace() {
                             </form>
                         </>
                     )}
-                    {modal === "pro" && (
+                    {modal === "pro" && me.user && (
                         <>
                             <h2>{t.profileTitle}</h2>
                             <p className="muted">{t.profileSub}</p>
                             <form
+                                onChange={(e) => {
+                                    setProfileDirty(true);
+                                    setProfileDraft(
+                                        Object.fromEntries(
+                                            new FormData(
+                                                e.currentTarget,
+                                            ).entries(),
+                                        ) as Record<string, string>,
+                                    );
+                                }}
                                 onSubmit={(e) =>
                                     void submit(e, "/profile", "PATCH")
                                 }
@@ -1265,8 +1660,11 @@ export default function Marketplace() {
                                         name="name"
                                         minLength={2}
                                         maxLength={80}
+                                        autoComplete="name"
                                         defaultValue={
-                                            userProfile?.name || me.user?.name
+                                            profileDraft.name ??
+                                            userProfile?.name ??
+                                            me.user?.name
                                         }
                                     />
                                 </label>
@@ -1275,7 +1673,9 @@ export default function Marketplace() {
                                     <select
                                         name="category"
                                         defaultValue={
-                                            userProfile?.category || "plumbing"
+                                            profileDraft.category ||
+                                            userProfile?.category ||
+                                            "plumbing"
                                         }
                                     >
                                         {categories.map((c) => (
@@ -1292,20 +1692,30 @@ export default function Marketplace() {
                                         required
                                         minLength={20}
                                         maxLength={2000}
-                                        defaultValue={userProfile?.bio}
+                                        defaultValue={
+                                            profileDraft.bio ?? userProfile?.bio
+                                        }
                                     />
                                 </label>
                                 <div className="form-row">
                                     <label>
                                         {t.area}
-                                        <input
-                                            name="area"
-                                            defaultValue={
-                                                userProfile?.area || areaName
+                                        <AreaSelect
+                                            value={
+                                                profileDraft.area ??
+                                                userProfile?.area ??
+                                                areaName
                                             }
-                                            required
-                                            minLength={2}
-                                            maxLength={120}
+                                            lang={lang}
+                                            onSelect={(value) => {
+                                                const district = districts.find(
+                                                    (d) => d[lang] === value,
+                                                );
+                                                if (district)
+                                                    setProfileCoords(
+                                                        district.center,
+                                                    );
+                                            }}
                                         />
                                     </label>
                                     <label>
@@ -1316,7 +1726,9 @@ export default function Marketplace() {
                                             min="0"
                                             max="10000000"
                                             defaultValue={
-                                                userProfile?.priceFrom ?? 1000
+                                                profileDraft.priceFrom ??
+                                                userProfile?.priceFrom ??
+                                                1000
                                             }
                                             required
                                         />
@@ -1327,7 +1739,11 @@ export default function Marketplace() {
                                         type="checkbox"
                                         name="available"
                                         defaultChecked={
-                                            userProfile?.available ?? true
+                                            Object.keys(profileDraft).length
+                                                ? profileDraft.available ===
+                                                  "on"
+                                                : (userProfile?.available ??
+                                                  true)
                                         }
                                     />
                                     {t.available}
@@ -1337,7 +1753,9 @@ export default function Marketplace() {
                                     {t.mapNote}:{" "}
                                     {profileCoords
                                         ? t.nearMe
-                                        : userProfile?.area || areaName}
+                                        : (profileDraft.area ??
+                                          userProfile?.area ??
+                                          areaName)}
                                     .{" "}
                                     <button
                                         className="text-button"
@@ -1372,9 +1790,16 @@ export default function Marketplace() {
                                             districtIndex === i ? "active" : ""
                                         }
                                         onClick={() => {
-                                            setDistrictIndex(i);
-                                            setCenter(d.center);
-                                            close();
+                                            navigate(
+                                                {
+                                                    lat: d.center[0],
+                                                    lng: d.center[1],
+                                                    district: i,
+                                                    dialog: null,
+                                                    pro: null,
+                                                },
+                                                true,
+                                            );
                                         }}
                                     >
                                         <Icon name="pin" />
@@ -1396,57 +1821,26 @@ export default function Marketplace() {
                             </button>
                         </>
                     )}
-                    {modal === "profile" && selectedProfile && (
-                        <div className="profile-detail">
-                            <div className="profile-top">
-                                <Avatar profile={selectedProfile} />
-                                <div>
-                                    <span className="badge">
-                                        {demo
-                                            ? t.demo
-                                            : selectedProfile.available
-                                              ? t.today
-                                              : t.busy}
-                                    </span>
-                                    <h2>{selectedProfile.name}</h2>
-                                    <p>
-                                        {
-                                            t[
-                                                selectedProfile.category as "plumbing"
-                                            ]
-                                        }{" "}
-                                        · {selectedProfile.area}
-                                    </p>
-                                    <div className="pro-rating">
-                                        <span className="rating-star">★</span>
-                                        <strong>
-                                            {selectedProfile.reviewCount
-                                                ? selectedProfile.rating.toFixed(
-                                                      1,
-                                                  )
-                                                : "—"}
-                                        </strong>
-                                        <span>
-                                            {reviewCountLabel(
-                                                selectedProfile.reviewCount,
-                                                lang,
-                                            )}
-                                        </span>
-                                    </div>
-                                </div>
-                            </div>
-                            {demo && (
-                                <div className="demo-notice">
-                                    <Icon name="info" size={16} />
-                                    {t.readOnlyDemo}
-                                </div>
-                            )}
+                    {modal === "profile" && selectedProfile?.anonymous && (
+                        <div className="guest-profile">
+                            <span className="badge">
+                                {t[selectedProfile.category]}
+                            </span>
+                            <h2>{selectedProfile.name}</h2>
+                            <p className="muted">{u.guestArea}</p>
                             <div className="profile-stats">
                                 <div>
                                     <strong>
-                                        {selectedProfile.completedCount}
+                                        {selectedProfile.reviewCount
+                                            ? selectedProfile.rating.toFixed(1)
+                                            : "—"}
                                     </strong>
-                                    <span>{t.completed}</span>
+                                    <span>
+                                        {reviewCountLabel(
+                                            selectedProfile.reviewCount,
+                                            lang,
+                                        )}
+                                    </span>
                                 </div>
                                 <div>
                                     <strong>
@@ -1458,131 +1852,241 @@ export default function Marketplace() {
                                 </div>
                                 <div>
                                     <strong>
-                                        {distanceKm(center, [
-                                            selectedProfile.lat,
-                                            selectedProfile.lng,
-                                        ]).toFixed(1)}{" "}
-                                        {lang === "ru" ? "км" : "km"}
+                                        {selectedProfile.completedCount}
                                     </strong>
-                                    <span>{selectedProfile.area}</span>
+                                    <span>{t.completed}</span>
                                 </div>
                             </div>
-                            <h3>{t.about}</h3>
-                            <p className="bio-copy">{selectedProfile.bio}</p>
-                            <h3>{t.works}</h3>
-                            <ul className="public-work-list">
-                                {demo ? (
-                                    <li>
-                                        <Icon name="pin" size={18} />
-                                        <div>
-                                            <strong>{t.exampleWork}</strong>
-                                            <span>
-                                                {t.demo} · {t.sampleArea}
-                                            </span>
-                                        </div>
-                                    </li>
-                                ) : works.length ? (
-                                    works.map((work) => (
-                                        <li key={work.id}>
-                                            <Icon name="pin" size={18} />
-                                            <div>
-                                                <strong>
-                                                    {t[
-                                                        work.taskTitle as "plumbing"
-                                                    ] || t.worksLegend}
-                                                </strong>
-                                                <span>
-                                                    {work.completedAt
-                                                        ? new Date(
-                                                              work.completedAt,
-                                                          ).toLocaleDateString(
-                                                              lang,
-                                                              {
-                                                                  day: "numeric",
-                                                                  month: "long",
-                                                                  year: "numeric",
-                                                              },
-                                                          )
-                                                        : ""}{" "}
-                                                    · {t.proof}
-                                                </span>
-                                            </div>
-                                        </li>
-                                    ))
-                                ) : (
-                                    <li className="muted small">
-                                        {t.noPublicWorks}
-                                    </li>
-                                )}
-                            </ul>
-                            <div className="section-inline">
-                                <h3>{t.review}</h3>
-                                <span className="count">
-                                    {selectedProfile.reviewCount}
-                                </span>
-                            </div>
-                            {reviews.length ? (
-                                reviews.map((r) => (
-                                    <div className="review-card" key={r.id}>
-                                        <div className="review-header">
-                                            <div>
-                                                <strong>{r.authorName}</strong>
-                                                <span>
-                                                    {t[
-                                                        r.taskTitle as "plumbing"
-                                                    ] || r.taskTitle}
-                                                </span>
-                                            </div>
-                                            <time>
-                                                {new Date(
-                                                    r.createdAt,
-                                                ).toLocaleDateString(lang, {
-                                                    day: "numeric",
-                                                    month: "long",
-                                                })}
-                                            </time>
-                                        </div>
-                                        <span className="stars">
-                                            {"★".repeat(r.rating)}
-                                        </span>
-                                        <p>{r.comment}</p>
-                                        <span className="badge">
-                                            <Icon name="check" size={14} />
-                                            {t.proof}
-                                        </span>
-                                    </div>
-                                ))
-                            ) : (
-                                <p className="muted">{t.noReviews}</p>
-                            )}
                             <div className="notice">
                                 <Icon name="shield" />
-                                {t.proofNote}
+                                {u.detailsHidden}
                             </div>
                             <button
                                 className="primary-button full"
-                                onClick={() => {
-                                    if (demo) notify(t.demoAction);
-                                    requireAuth(
-                                        "create",
-                                        selectedProfile.category,
-                                    );
-                                }}
+                                onClick={() => requireAuth("profile")}
                             >
-                                {t.invite}
+                                {u.unlock}
                                 <Icon name="arrow" />
                             </button>
-                            {!demo && (
-                                <button
-                                    className="text-button report-button"
-                                    onClick={() => requireAuth("report")}
-                                >
-                                    <Icon name="flag" size={14} />
-                                    {t.report}
-                                </button>
-                            )}
                         </div>
                     )}
+                    {modal === "profile" && !selectedProfile && (
+                        <div className="empty-state">
+                            <Icon name="user" size={35} />
+                            <p>{detailLoading ? t.loading : t.notFound}</p>
+                            <button className="outline-button" onClick={close}>
+                                {u.returnMap}
+                            </button>
+                        </div>
+                    )}
+                    {modal === "profile" &&
+                        selectedProfile &&
+                        !selectedProfile.anonymous && (
+                            <div className="profile-detail">
+                                <button
+                                    className="text-button share-profile"
+                                    onClick={() =>
+                                        void shareLink(
+                                            "pro",
+                                            selectedProfile.id,
+                                        )
+                                    }
+                                >
+                                    <Icon name="send" size={16} />
+                                    {u.share}
+                                </button>
+                                <div className="profile-top">
+                                    <Avatar profile={selectedProfile} />
+                                    <div>
+                                        <span className="badge">
+                                            {demo
+                                                ? t.demo
+                                                : selectedProfile.available
+                                                  ? t.today
+                                                  : t.busy}
+                                        </span>
+                                        <h2>{selectedProfile.name}</h2>
+                                        <p>
+                                            {
+                                                t[
+                                                    selectedProfile.category as "plumbing"
+                                                ]
+                                            }{" "}
+                                            · {selectedProfile.area}
+                                        </p>
+                                        <div className="pro-rating">
+                                            <span className="rating-star">
+                                                ★
+                                            </span>
+                                            <strong>
+                                                {selectedProfile.reviewCount
+                                                    ? selectedProfile.rating.toFixed(
+                                                          1,
+                                                      )
+                                                    : "—"}
+                                            </strong>
+                                            <span>
+                                                {reviewCountLabel(
+                                                    selectedProfile.reviewCount,
+                                                    lang,
+                                                )}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+                                {demo && (
+                                    <div className="demo-notice">
+                                        <Icon name="info" size={16} />
+                                        {t.readOnlyDemo}
+                                    </div>
+                                )}
+                                <div className="profile-stats">
+                                    <div>
+                                        <strong>
+                                            {selectedProfile.completedCount}
+                                        </strong>
+                                        <span>{t.completed}</span>
+                                    </div>
+                                    <div>
+                                        <strong>
+                                            {money(selectedProfile.priceFrom)}
+                                        </strong>
+                                        <span>
+                                            {t.from} · {t.perJob}
+                                        </span>
+                                    </div>
+                                    <div>
+                                        <strong>
+                                            {distanceKm(center, [
+                                                selectedProfile.lat,
+                                                selectedProfile.lng,
+                                            ]).toFixed(1)}{" "}
+                                            {lang === "ru" ? "км" : "km"}
+                                        </strong>
+                                        <span>{selectedProfile.area}</span>
+                                    </div>
+                                </div>
+                                <h3>{t.about}</h3>
+                                <p className="bio-copy">
+                                    {selectedProfile.bio}
+                                </p>
+                                <h3>{t.works}</h3>
+                                <ul className="public-work-list">
+                                    {demo ? (
+                                        <li>
+                                            <Icon name="pin" size={18} />
+                                            <div>
+                                                <strong>{t.exampleWork}</strong>
+                                                <span>
+                                                    {t.demo} · {t.sampleArea}
+                                                </span>
+                                            </div>
+                                        </li>
+                                    ) : works.length ? (
+                                        works.map((work) => (
+                                            <li key={work.id}>
+                                                <Icon name="pin" size={18} />
+                                                <div>
+                                                    <strong>
+                                                        {t[
+                                                            work.taskTitle as "plumbing"
+                                                        ] || t.worksLegend}
+                                                    </strong>
+                                                    <span>
+                                                        {work.completedAt
+                                                            ? new Date(
+                                                                  work.completedAt,
+                                                              ).toLocaleDateString(
+                                                                  lang,
+                                                                  {
+                                                                      day: "numeric",
+                                                                      month: "long",
+                                                                      year: "numeric",
+                                                                  },
+                                                              )
+                                                            : ""}{" "}
+                                                        · {t.proof}
+                                                    </span>
+                                                </div>
+                                            </li>
+                                        ))
+                                    ) : (
+                                        <li className="muted small">
+                                            {t.noPublicWorks}
+                                        </li>
+                                    )}
+                                </ul>
+                                <div className="section-inline">
+                                    <h3>{t.review}</h3>
+                                    <span className="count">
+                                        {selectedProfile.reviewCount}
+                                    </span>
+                                </div>
+                                {reviews.length ? (
+                                    reviews.map((r) => (
+                                        <div className="review-card" key={r.id}>
+                                            <div className="review-header">
+                                                <div>
+                                                    <strong>
+                                                        {r.authorName}
+                                                    </strong>
+                                                    <span>
+                                                        {t[
+                                                            r.taskTitle as "plumbing"
+                                                        ] || r.taskTitle}
+                                                    </span>
+                                                </div>
+                                                <time>
+                                                    {new Date(
+                                                        r.createdAt,
+                                                    ).toLocaleDateString(lang, {
+                                                        day: "numeric",
+                                                        month: "long",
+                                                    })}
+                                                </time>
+                                            </div>
+                                            <span className="stars">
+                                                {"★".repeat(r.rating)}
+                                            </span>
+                                            <p>{r.comment}</p>
+                                            <span className="badge">
+                                                <Icon name="check" size={14} />
+                                                {t.proof}
+                                            </span>
+                                        </div>
+                                    ))
+                                ) : (
+                                    <p className="muted">{t.noReviews}</p>
+                                )}
+                                <div className="notice">
+                                    <Icon name="shield" />
+                                    {t.proofNote}
+                                </div>
+                                <button
+                                    className="primary-button full"
+                                    onClick={() => {
+                                        if (demo) notify(t.demoAction);
+                                        requireAuth(
+                                            "create",
+                                            selectedProfile.category,
+                                            demo ? null : selectedProfile.id,
+                                        );
+                                    }}
+                                >
+                                    {demo ? t.create : u.invite}
+                                    <Icon name="arrow" />
+                                </button>
+                                {!demo && (
+                                    <button
+                                        className="text-button report-button"
+                                        onClick={() => requireAuth("report")}
+                                    >
+                                        <Icon name="flag" size={14} />
+                                        {t.report}
+                                    </button>
+                                )}
+                            </div>
+                        )}
                     {modal === "how" && (
                         <>
                             <p className="eyebrow">
@@ -1623,7 +2127,9 @@ export default function Marketplace() {
                             </div>
                             <button
                                 className="primary-button"
-                                onClick={() => requireAuth("create")}
+                                onClick={() => {
+                                    requireAuth("create", undefined, null);
+                                }}
                             >
                                 {t.create}
                                 <Icon name="arrow" />
@@ -1700,6 +2206,12 @@ export default function Marketplace() {
     );
 }
 function Avatar({ profile }: { profile: Profile }) {
+    if (profile.anonymous)
+        return (
+            <span className="avatar anonymous-avatar" aria-hidden="true">
+                <Icon name={profile.category} size={26} />
+            </span>
+        );
     return profile.avatarUrl ? (
         <img
             className="avatar"
@@ -1716,5 +2228,32 @@ function Avatar({ profile }: { profile: Profile }) {
                 .slice(0, 2)
                 .join("")}
         </span>
+    );
+}
+
+function AreaSelect({
+    value,
+    lang,
+    onSelect,
+}: {
+    value: string;
+    lang: Lang;
+    onSelect: (value: string) => void;
+}) {
+    const names = districts.map((d) => d[lang]);
+    return (
+        <select
+            name="area"
+            defaultValue={value}
+            required
+            onChange={(event) => onSelect(event.target.value)}
+        >
+            {!names.includes(value) && <option value={value}>{value}</option>}
+            {names.map((name) => (
+                <option key={name} value={name}>
+                    {name}
+                </option>
+            ))}
+        </select>
     );
 }
