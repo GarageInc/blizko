@@ -1,5 +1,5 @@
-import type { Profile, Review } from "../server/contracts";
-import type { Text } from "./i18n";
+import type { Profile, Review } from "../../lib/server/contracts";
+import type { Text } from "../../lib/client/i18n";
 export const defaultCenter: [number, number] = [55.744, 37.59];
 export function demoProfiles(t: Text): Profile[] {
     const names =
@@ -64,13 +64,4 @@ export function demoReviews(t: Text): Review[] {
             taskTitle: t.exampleWork,
         },
     ];
-}
-export function distanceKm(a: [number, number], b: [number, number]): number {
-    const rad = Math.PI / 180;
-    const h =
-        Math.sin(((b[0] - a[0]) * rad) / 2) ** 2 +
-        Math.cos(a[0] * rad) *
-            Math.cos(b[0] * rad) *
-            Math.sin(((b[1] - a[1]) * rad) / 2) ** 2;
-    return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }

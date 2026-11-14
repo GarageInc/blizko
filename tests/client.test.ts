@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dictionaries, detectLanguage, errorText } from "../lib/client/i18n.ts";
-import { distanceKm } from "../lib/client/demo.ts";
+import { distanceKm } from "../lib/client/geography.ts";
 
 test("all supported languages contain every user-facing message", () => {
     const keys = Object.keys(dictionaries.ru).sort();

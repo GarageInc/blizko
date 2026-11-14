@@ -19,7 +19,6 @@ interface Props {
     onSelect: (id: string) => void;
     t: Text;
     works?: WorkPoint[];
-    demo: boolean;
 }
 export default function LocalMap({
     profiles,
@@ -28,7 +27,6 @@ export default function LocalMap({
     onSelect,
     t,
     works = [],
-    demo,
 }: Props) {
     const container = useRef<HTMLDivElement>(null);
     const map = useRef<LeafletMap | null>(null);
@@ -172,13 +170,7 @@ export default function LocalMap({
                         "(prefers-reduced-motion: reduce)",
                     ).matches,
                 });
-            const points = demo
-                ? profiles.slice(0, 5).map((p, i) => ({
-                      id: `example-work-${i}`,
-                      lat: p.lat - 0.003,
-                      lng: p.lng + 0.004,
-                  }))
-                : works;
+            const points = works;
             for (const work of points) {
                 const point = L.circleMarker([work.lat, work.lng], {
                     radius: 11,
@@ -192,12 +184,10 @@ export default function LocalMap({
                 const content = document.createElement("div");
                 content.className = "work-popup";
                 const heading = document.createElement("strong");
-                heading.textContent = demo
-                    ? t.exampleWork
-                    : t[(work as WorkPoint).taskTitle as "plumbing"] ||
+                heading.textContent = t[(work as WorkPoint).taskTitle as "plumbing"] ||
                       t.worksLegend;
                 const proof = document.createElement("p");
-                proof.textContent = demo ? t.demo : t.proof;
+                proof.textContent = t.proof;
                 content.appendChild(heading);
                 content.appendChild(proof);
                 if ((work as WorkPoint).completedAt) {
@@ -224,7 +214,7 @@ export default function LocalMap({
         return () => {
             stopped = true;
         };
-    }, [profiles, selected, ready, works, center[0], center[1], t, demo]);
+    }, [profiles, selected, ready, works, center[0], center[1], t]);
     return (
         <div className="map-shell">
             <div
@@ -251,7 +241,7 @@ export default function LocalMap({
                     <i className="dot sage" />
                     {t.worksLegend}
                 </span>
-                {demo && <b>{t.demo}</b>}
+
             </div>
             <div className="map-note">
                 <span>⌁</span>
