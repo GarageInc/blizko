@@ -2,6 +2,7 @@ import type { Lang } from "./i18n";
 const ru = {
     loginUnavailable:
         "Вход временно недоступен. Картой и фильтрами можно пользоваться без регистрации.",
+    confirmedShort: "Есть работы",
     guestTitle: "Мастера без регистрации",
     guestNote:
         "Сравнивайте цены и отзывы. Имена и фотографии откроются после входа.",
@@ -71,6 +72,7 @@ type Ux = typeof ru;
 const en: Ux = {
     loginUnavailable:
         "Sign-in is temporarily unavailable. Explore the map and filters without an account.",
+    confirmedShort: "Confirmed work",
     guestTitle: "Explore without signing in",
     guestNote: "Compare prices and ratings. Sign in to see names and photos.",
     anonymous: "Professional",
@@ -138,6 +140,7 @@ const en: Ux = {
 const de: Ux = {
     loginUnavailable:
         "Anmeldung vorübergehend nicht verfügbar. Karte und Filter können Sie ohne Konto nutzen.",
+    confirmedShort: "Bestätigte Arbeit",
     guestTitle: "Ohne Anmeldung entdecken",
     guestNote:
         "Preise und Bewertungen vergleichen. Namen und Fotos nach der Anmeldung.",

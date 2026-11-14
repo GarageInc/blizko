@@ -647,7 +647,7 @@ export default function Marketplace() {
         (ownProfileActor === me.user?.id ? ownProfile : null) ||
         profiles.find((p) => p.userId === me.user?.id);
     return (
-        <div className={`app page-${tab}`}>
+        <div className={`app page-${tab} ${demo ? "is-demo" : ""}`}>
             <a className="skip-link" href="#main-content">
                 {u.skip}
             </a>
@@ -937,7 +937,12 @@ export default function Marketplace() {
                                         }
                                     />
                                     <Icon name="shield" size={17} />
-                                    {t.verified}
+                                    <span className="filter-long">
+                                        {t.verified}
+                                    </span>
+                                    <span className="filter-short">
+                                        {u.confirmedShort}
+                                    </span>
                                 </label>
                             </div>
                             <div className="data-mode">
@@ -1208,6 +1213,49 @@ export default function Marketplace() {
                                 </div>
                             </section>
                             <section className="map-panel">
+                                {ready && !loadError && !shown.length && (
+                                    <div
+                                        className="map-empty-state"
+                                        role="status"
+                                    >
+                                        <strong>{t.empty}</strong>
+                                        <p>{t.emptySub}</p>
+                                        {search ||
+                                        category !== "all" ||
+                                        onlyAvailable ||
+                                        onlyVerified ? (
+                                            <button
+                                                className="outline-button"
+                                                onClick={() =>
+                                                    navigate({
+                                                        category: "all",
+                                                        q: "",
+                                                        available: false,
+                                                        verified: false,
+                                                    })
+                                                }
+                                            >
+                                                {t.reset}
+                                            </button>
+                                        ) : (
+                                            !demo && (
+                                                <button
+                                                    className="text-button"
+                                                    onClick={() => {
+                                                        setDemo(true);
+                                                        setSelected(null);
+                                                    }}
+                                                >
+                                                    {t.demoSwitch}
+                                                    <Icon
+                                                        name="arrow"
+                                                        size={16}
+                                                    />
+                                                </button>
+                                            )
+                                        )}
+                                    </div>
+                                )}
                                 <LocalMap
                                     key={me.user?.id || "guest"}
                                     profiles={shown}
@@ -1883,18 +1931,20 @@ export default function Marketplace() {
                         selectedProfile &&
                         !selectedProfile.anonymous && (
                             <div className="profile-detail">
-                                <button
-                                    className="text-button share-profile"
-                                    onClick={() =>
-                                        void shareLink(
-                                            "pro",
-                                            selectedProfile.id,
-                                        )
-                                    }
-                                >
-                                    <Icon name="send" size={16} />
-                                    {u.share}
-                                </button>
+                                {!demo && (
+                                    <button
+                                        className="text-button share-profile"
+                                        onClick={() =>
+                                            void shareLink(
+                                                "pro",
+                                                selectedProfile.id,
+                                            )
+                                        }
+                                    >
+                                        <Icon name="send" size={16} />
+                                        {u.share}
+                                    </button>
+                                )}
                                 <div className="profile-top">
                                     <Avatar profile={selectedProfile} />
                                     <div>
