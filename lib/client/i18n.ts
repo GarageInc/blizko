@@ -69,7 +69,7 @@ const ru = {
         "Карта недоступна. Вы по-прежнему можете выбрать мастера в списке.",
     nearMe: "Моё местоположение",
     geoDenied:
-        "Не удалось определить местоположение. Проверьте разрешение браузера.",
+        "Местоположение недоступно. Выберите район вручную или разрешите геолокацию в настройках браузера.",
     changeArea: "Выберите район",
     district: "Район",
     map: "Карта",
@@ -289,7 +289,7 @@ const en: Dictionary = {
     mapUnavailable:
         "Map unavailable. You can still choose a professional from the list.",
     nearMe: "My location",
-    geoDenied: "Couldn't locate you. Check your browser permissions.",
+    geoDenied: "Location unavailable. Choose an area manually or allow location in your browser settings.",
     changeArea: "Choose an area",
     district: "Neighbourhood",
     map: "Map",
@@ -511,7 +511,7 @@ const de: Dictionary = {
     mapUnavailable:
         "Karte nicht verfügbar. Wählen Sie einen Profi aus der Liste.",
     nearMe: "Mein Standort",
-    geoDenied: "Standort nicht verfügbar. Bitte Browserberechtigungen prüfen.",
+    geoDenied: "Standort nicht verfügbar. Gebiet manuell wählen oder den Standort in den Browsereinstellungen erlauben.",
     changeArea: "Gebiet wählen",
     district: "Viertel",
     map: "Karte",
