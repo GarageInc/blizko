@@ -46,3 +46,6 @@ yarn-error.log*
 
 # Track credential names only
 !.env.example
+
+# Vite optimizer cache
+/.vite/
