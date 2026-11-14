@@ -4,8 +4,17 @@ import type { Bid, Message, Review, Task, User } from "../lib/server/contracts";
 import { api } from "../lib/client/api";
 import { errorText, type Text, type Lang } from "../lib/client/i18n";
 import Icon from "./Icon";
+import { uxWords } from "../lib/client/ux-text";
+import { taskGuidance } from "../lib/client/task-guidance";
 import { createRequestGate } from "../lib/client/request-gate";
 import Modal from "./Modal";
+import {
+    readTaskDraft,
+    writeTaskDraft,
+    clearTaskDraft,
+    type TaskDraft,
+    type TaskDrafts,
+} from "../lib/client/task-drafts";
 interface Detail {
     task: Task;
     bids: Bid[];
@@ -22,6 +31,12 @@ export default function TaskBoard({
     notify,
     onQuota,
     refreshKey,
+    selectedTaskId,
+    onSelectTask,
+    onCreate,
+    onProfileSetup,
+    onShare,
+    drafts,
 }: {
     t: Text;
     lang: Lang;
@@ -31,26 +46,56 @@ export default function TaskBoard({
     notify: (s: string) => void;
     onQuota: () => void;
     refreshKey: number;
+    selectedTaskId: string | null;
+    onSelectTask: (id: string | null) => void;
+    onCreate: () => void;
+    onProfileSetup: () => void;
+    onShare: (id: string) => void;
+    drafts: TaskDrafts;
 }) {
+    const u = uxWords[lang];
+    const [taskCategory, setTaskCategory] = useState("all");
+    const [statusFilter, setStatusFilter] = useState("active");
     const [tasks, setTasks] = useState<Task[]>([]);
     const [loading, setLoading] = useState(true);
     const [failure, setFailure] = useState("");
-    const [detail, setDetail] = useState<Detail | null>(null);
-    const [selectedId, setSelectedId] = useState<string | null>(null);
+    const viewer = user?.id || "guest";
+    const viewerRef = useRef(viewer);
+    viewerRef.current = viewer;
+    const [detailCache, setDetailCache] = useState<{
+        viewer: string;
+        value: Detail;
+    } | null>(null);
+    const detail = detailCache?.viewer === viewer ? detailCache.value : null;
+    const setDetail = (value: Detail | null) =>
+        setDetailCache(value ? { viewer, value } : null);
+    const [loadedFeedKey, setLoadedFeedKey] = useState("");
+    const selectedId = selectedTaskId;
+    const setSelectedId = onSelectTask;
     const [busy, setBusy] = useState(false);
     const [cancelPending, setCancelPending] = useState(false);
     const selectedRef = useRef(selectedId);
     selectedRef.current = selectedId;
     const detailGate = useRef(createRequestGate());
     const feedGate = useRef(createRequestGate());
-    const feedKey = `${mine}:${user?.id ?? ""}`;
+    const feedKey = `${mine}:${user?.id ?? ""}:${taskCategory}`;
     const feedRef = useRef(feedKey);
     feedRef.current = feedKey;
-    const [price, setPrice] = useState("");
-    const [bidMessage, setBidMessage] = useState("");
-    const [message, setMessage] = useState("");
-    const [comment, setComment] = useState("");
-    const [rating, setRating] = useState(5);
+    const [, refreshDraft] = useState(0);
+    const draft = readTaskDraft(drafts, user?.id || null, selectedId);
+    const { price, bidMessage, message, comment, rating } = draft;
+    function setField<K extends keyof TaskDraft>(
+        field: K,
+        value: TaskDraft[K],
+    ) {
+        writeTaskDraft(drafts, user?.id || null, selectedId, field, value);
+        refreshDraft((n) => n + 1);
+    }
+    const setPrice = (value: string) => setField("price", value),
+        setBidMessage = (value: string) => setField("bidMessage", value),
+        setMessage = (value: string) => setField("message", value),
+        setComment = (value: string) => setField("comment", value),
+        setRating = (value: number) => setField("rating", value);
     const [share, setShare] = useState(false);
     const [geoConsent, setGeoConsent] = useState(false);
     const [actionError, setActionError] = useState("");
@@ -61,15 +106,17 @@ export default function TaskBoard({
             return;
         }
         const current = feedGate.current.begin();
-        const requestedKey = `${mine}:${user?.id ?? ""}`;
+        const requestedKey = `${mine}:${user?.id ?? ""}:${taskCategory}`;
         setLoading(true);
         setFailure("");
         try {
             const r = await api<{ tasks: Task[] }>(
-                `/tasks${mine ? "?mine=true" : ""}`,
+                `/tasks?${new URLSearchParams({ ...(mine ? { mine: "true" } : {}), ...(taskCategory !== "all" ? { category: taskCategory } : {}) })}`,
             );
-            if (current() && feedRef.current === requestedKey)
+            if (current() && feedRef.current === requestedKey) {
                 setTasks(r.tasks);
+                setLoadedFeedKey(requestedKey);
+            }
         } catch (e) {
             if (current() && feedRef.current === requestedKey)
                 setFailure(errorText((e as Error).message, t));
@@ -77,40 +124,85 @@ export default function TaskBoard({
             if (current() && feedRef.current === requestedKey)
                 setLoading(false);
         }
-    }, [mine, user, t]);
+    }, [mine, user, t, taskCategory]);
     useEffect(() => {
         void load();
     }, [load, refreshKey]);
     const loadDetail = useCallback(
         async (id: string) => {
             const current = detailGate.current.begin();
+            const requestedViewer = viewer;
             try {
                 const r = await api<Detail>(`/tasks/${encodeURIComponent(id)}`);
-                if (current() && selectedRef.current === id) {
+                if (
+                    current() &&
+                    selectedRef.current === id &&
+                    viewerRef.current === requestedViewer
+                ) {
                     setDetail(r);
                     setActionError("");
                 }
             } catch (e) {
-                if (current() && selectedRef.current === id)
+                if (
+                    current() &&
+                    selectedRef.current === id &&
+                    viewerRef.current === requestedViewer
+                ) {
+                    setDetail(null);
                     setActionError(errorText((e as Error).message, t));
+                }
             }
         },
-        [t],
+        [t, viewer],
     );
     useEffect(() => {
         detailGate.current.invalidate();
         setCancelPending(false);
         if (selectedId) {
             setDetail(null);
-            setPrice("");
-            setBidMessage("");
-            setMessage("");
-            setComment("");
+
             setShare(false);
             setGeoConsent(false);
             void loadDetail(selectedId);
         }
     }, [selectedId, loadDetail]);
+    useEffect(() => {
+        const timer = setInterval(() => {
+            if (
+                document.visibilityState !== "visible" ||
+                !navigator.onLine ||
+                busy
+            )
+                return;
+            if (selectedId) void loadDetail(selectedId);
+            else {
+                void api<{ tasks: Task[] }>(
+                    `/tasks?${new URLSearchParams({ ...(mine ? { mine: "true" } : {}), ...(taskCategory !== "all" ? { category: taskCategory } : {}) })}`,
+                )
+                    .then((r) => {
+                        if (
+                            feedRef.current ===
+                            `${mine}:${user?.id ?? ""}:${taskCategory}`
+                        ) {
+                            setTasks(r.tasks);
+                            setLoadedFeedKey(
+                                `${mine}:${user?.id ?? ""}:${taskCategory}`,
+                            );
+                        }
+                    })
+                    .catch(() => {});
+            }
+        }, 30000);
+        return () => clearInterval(timer);
+    }, [selectedId, mine, user?.id, taskCategory, loadDetail, busy]);
+    const visibleTasks = (loadedFeedKey === feedKey ? tasks : []).filter(
+        (task) =>
+            !mine ||
+            statusFilter === "all" ||
+            (statusFilter === "active"
+                ? !["completed", "cancelled"].includes(task.status)
+                : ["completed", "cancelled"].includes(task.status)),
+    );
     async function action(
         path: string,
         data: unknown = {},
@@ -195,17 +287,69 @@ export default function TaskBoard({
         <section className="task-board">
             <div className="section-title">
                 <div>
-                    <p className="eyebrow">
-                        {mine ? "YOUR SPACE" : "THE NEIGHBOURHOOD"}
-                    </p>
                     <h2>{mine ? t.myTasks : t.jobBoard}</h2>
                     <p>{mine ? t.myTasksSub : t.jobBoardSub}</p>
                 </div>
+                {mine && (
+                    <button className="primary-button" onClick={onCreate}>
+                        <Icon name="plus" />
+                        {u.newTask}
+                    </button>
+                )}
                 <button className="outline-button" onClick={() => void load()}>
                     <Icon name="refresh" />
                     {t.reload}
                 </button>
             </div>
+            <div className="task-filter-row">
+                {mine ? (
+                    <div className="segmented-control">
+                        {[
+                            ["active", u.activeTasks],
+                            ["past", u.pastTasks],
+                            ["all", u.allStatuses],
+                        ].map(([value, label]) => (
+                            <button
+                                key={value}
+                                className={
+                                    statusFilter === value ? "active" : ""
+                                }
+                                onClick={() => setStatusFilter(value)}
+                            >
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+                ) : (
+                    <label>
+                        {t.category}
+                        <select
+                            value={taskCategory}
+                            onChange={(e) => setTaskCategory(e.target.value)}
+                        >
+                            <option value="all">{u.allTasks}</option>
+                            {["plumbing", "electrical", "handyman"].map((c) => (
+                                <option key={c} value={c}>
+                                    {t[c as "plumbing"]}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                )}
+                <span className="small muted">{u.refreshHint}</span>
+            </div>
+            {!mine && user?.role !== "pro" && (
+                <div className="pro-onboarding notice">
+                    <Icon name="handyman" size={25} />
+                    <div>
+                        <strong>{u.startProfile}</strong>
+                        <p>{u.startProfileNote}</p>
+                    </div>
+                    <button className="primary-button" onClick={onProfileSetup}>
+                        {u.createProfile}
+                    </button>
+                </div>
+            )}
             {failure && (
                 <div className="error-banner" role="alert">
                     {failure}
@@ -220,27 +364,43 @@ export default function TaskBoard({
                     <button
                         className="primary-button"
                         onClick={() => {
-                            setSelectedId(null);
                             onAuth();
                         }}
                     >
                         {t.login}
                     </button>
                 </div>
-            ) : tasks.length === 0 ? (
+            ) : visibleTasks.length === 0 ? (
                 <div className="empty-state">
                     <Icon name="bag" size={42} />
-                    <h3>{t.noTasks}</h3>
+                    <h3>
+                        {mine
+                            ? statusFilter === "past"
+                                ? u.emptyPast
+                                : u.emptyActive
+                            : t.noTasks}
+                    </h3>
                     <p>{t.noTasksSub}</p>
+                    {mine && (
+                        <button className="primary-button" onClick={onCreate}>
+                            {t.create}
+                            <Icon name="plus" />
+                        </button>
+                    )}
                 </div>
             ) : (
                 <div className="task-grid">
-                    {tasks.map((task) => (
+                    {visibleTasks.map((task) => (
                         <button
                             className="task-card"
                             key={task.id}
                             onClick={() => setSelectedId(task.id)}
                         >
+                            {task.invitedProId && (
+                                <span className="badge invitation-badge">
+                                    {u.invited}
+                                </span>
+                            )}
                             <span className={`status-pill ${task.status}`}>
                                 {statusLabel(task.status)}
                             </span>
@@ -277,13 +437,34 @@ export default function TaskBoard({
                 <Modal
                     title={t.taskDetail}
                     closeLabel={t.close}
-                    onClose={() => setSelectedId(null)}
+                    onClose={() => {
+                        clearTaskDraft(drafts, user?.id || null, selectedId);
+                        setSelectedId(null);
+                    }}
+                    backLabel={u.back}
+                    hasUnsavedChanges={Boolean(
+                        message.trim() ||
+                            (task?.status === "open" &&
+                                bidMessage.trim() &&
+                                !detail?.bids.length) ||
+                            (task?.status === "completed" &&
+                                !detail?.review &&
+                                comment.trim()),
+                    )}
+                    discardText={{
+                        title: u.discard,
+                        note: u.discardNote,
+                        keep: u.keepEditing,
+                        discard: u.discardYes,
+                    }}
                     wide
                 >
                     <div className="task-detail">
                         {!task ? (
                             <>
-                                <h2>{t.loading}</h2>
+                                <h2>
+                                    {actionError ? t.taskDetail : t.loading}
+                                </h2>
                                 {actionError && (
                                     <p className="error-banner">
                                         {actionError}
@@ -298,7 +479,16 @@ export default function TaskBoard({
                                     >
                                         {statusLabel(task.status)}
                                     </span>
-                                    <h2>{task.title}</h2>
+                                    <div className="task-title-row">
+                                        <h2>{task.title}</h2>
+                                        <button
+                                            className="icon-button"
+                                            aria-label={u.share}
+                                            onClick={() => onShare(task.id)}
+                                        >
+                                            <Icon name="send" />
+                                        </button>
+                                    </div>
                                     <p className="muted">
                                         <Icon name="pin" size={16} />
                                         {task.area} ·{" "}
@@ -306,6 +496,20 @@ export default function TaskBoard({
                                             ? currency(task.budget)
                                             : t.noPrice}
                                     </p>
+                                </div>
+                                <div className="next-step" role="status">
+                                    <Icon name="info" size={19} />
+                                    <div>
+                                        <strong>{u.next}</strong>
+                                        <p>
+                                            {taskGuidance(
+                                                task,
+                                                user,
+                                                Boolean(detail.review),
+                                                lang,
+                                            )}
+                                        </p>
+                                    </div>
                                 </div>
                                 <p className="task-description">
                                     {task.description}

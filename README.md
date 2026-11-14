@@ -2,7 +2,7 @@
 
 Местные мастера, задачи и подтверждённые работы на карте. Поиск, публикация, общение и 10 откликов мастера в день бесплатны. Платными могут быть только выделение профиля и дополнительные отклики. Покупки пока не подключены.
 
-React + TypeScript + Vinext (Vite / Next-compatible routes) + Cloudflare D1. Один Worker обслуживает интерфейс и API. Карта Leaflet / OpenStreetMap. Интерфейс RU / EN / DE выбирается по браузеру, меняется вручную и запоминает выбор.
+React + TypeScript + Vinext (Vite / Next-compatible routes) + Cloudflare D1. Один Worker обслуживает интерфейс и API. Карта Leaflet / OpenStreetMap. Карта и фильтры доступны гостям с обезличенными мастерами. Полные профили — после входа. Интерфейс RU / EN / DE выбирается по браузеру, меняется вручную и запоминает выбор.
 
 ## Быстрый старт
 
@@ -13,6 +13,7 @@ npm ci
 npm run build
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_mute_hercules.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_tidy_rattler.sql
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_slow_alex_wilder.sql
 npm run dev -- --port 5187
 ```
 
@@ -55,6 +56,8 @@ GitHub Actions повторяет typecheck, тесты и сборку. Тес�
 - [Авторизация и секреты](docs/auth.md)
 - [Мобильный клиент и PWA](docs/mobile.md)
 - [Ревью и UI/UX roast](docs/review.md)
+- [Комплексный UX-аудит и сценарии](docs/ux-audit.md)
+- [Маркетинг на 0 ₽](docs/marketing.md)
 - [Оставшаяся работа](docs/backlog.md)
 - [Правила агентов](AGENTS.md), адаптированные из Pit Shogun
 
