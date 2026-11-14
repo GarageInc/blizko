@@ -1,7 +1,7 @@
 export type Category = "plumbing" | "electrical" | "handyman";
 export type TaskStatus = "open" | "assigned" | "completion_requested" | "completed" | "cancelled" | "disputed";
 export interface User { id: string; name: string; role: "customer" | "pro"; avatarUrl: string | null }
-export interface Profile { id: string; userId: string; name: string; category: Category; bio: string; priceFrom: number; lat: number; lng: number; area: string; available: boolean; rating: number; reviewCount: number; completedCount: number; avatarUrl: string | null; promoted: boolean; distanceKm?: number; anonymous?: boolean; hidden?: boolean }
+export interface Profile { id: string; userId: string; name: string; category: Category; bio: string; priceFrom: number; lat: number; lng: number; area: string; available: boolean; rating: number; reviewCount: number; completedCount: number; avatarUrl: string | null; promoted: boolean; distanceKm?: number; anonymous?: boolean; hidden?: boolean; demonstration?: boolean }
 export interface Task { id: string; customerId: string; proId: string | null; title: string; description: string; category: Category; lat: number; lng: number; area: string; budget: number | null; status: TaskStatus; createdAt: string; invitedProId?: string | null }
 export interface Bid { id: string; proId: string; proName: string; price: number | null; message: string; createdAt: string }
 export interface Message { id: string; senderId: string; senderName: string; body: string; createdAt: string }
