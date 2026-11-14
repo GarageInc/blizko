@@ -1,0 +1,830 @@
+"use client";
+import { useCallback, useEffect, useState, useRef } from "react";
+import type { Bid, Message, Review, Task, User } from "../lib/server/contracts";
+import { api } from "../lib/client/api";
+import { errorText, type Text, type Lang } from "../lib/client/i18n";
+import Icon from "./Icon";
+import { createRequestGate } from "../lib/client/request-gate";
+import Modal from "./Modal";
+interface Detail {
+    task: Task;
+    bids: Bid[];
+    messages: Message[];
+    review: Review | null;
+    checkin?: { lat: number; lng: number } | null;
+}
+export default function TaskBoard({
+    t,
+    lang,
+    user,
+    mine,
+    onAuth,
+    notify,
+    onQuota,
+    refreshKey,
+}: {
+    t: Text;
+    lang: Lang;
+    user: User | null;
+    mine: boolean;
+    onAuth: () => void;
+    notify: (s: string) => void;
+    onQuota: () => void;
+    refreshKey: number;
+}) {
+    const [tasks, setTasks] = useState<Task[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [failure, setFailure] = useState("");
+    const [detail, setDetail] = useState<Detail | null>(null);
+    const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [cancelPending, setCancelPending] = useState(false);
+    const selectedRef = useRef(selectedId);
+    selectedRef.current = selectedId;
+    const detailGate = useRef(createRequestGate());
+    const feedGate = useRef(createRequestGate());
+    const feedKey = `${mine}:${user?.id ?? ""}`;
+    const feedRef = useRef(feedKey);
+    feedRef.current = feedKey;
+    const [price, setPrice] = useState("");
+    const [bidMessage, setBidMessage] = useState("");
+    const [message, setMessage] = useState("");
+    const [comment, setComment] = useState("");
+    const [rating, setRating] = useState(5);
+    const [share, setShare] = useState(false);
+    const [geoConsent, setGeoConsent] = useState(false);
+    const [actionError, setActionError] = useState("");
+    const load = useCallback(async () => {
+        if (mine && !user) {
+            setTasks([]);
+            setLoading(false);
+            return;
+        }
+        const current = feedGate.current.begin();
+        const requestedKey = `${mine}:${user?.id ?? ""}`;
+        setLoading(true);
+        setFailure("");
+        try {
+            const r = await api<{ tasks: Task[] }>(
+                `/tasks${mine ? "?mine=true" : ""}`,
+            );
+            if (current() && feedRef.current === requestedKey)
+                setTasks(r.tasks);
+        } catch (e) {
+            if (current() && feedRef.current === requestedKey)
+                setFailure(errorText((e as Error).message, t));
+        } finally {
+            if (current() && feedRef.current === requestedKey)
+                setLoading(false);
+        }
+    }, [mine, user, t]);
+    useEffect(() => {
+        void load();
+    }, [load, refreshKey]);
+    const loadDetail = useCallback(
+        async (id: string) => {
+            const current = detailGate.current.begin();
+            try {
+                const r = await api<Detail>(`/tasks/${encodeURIComponent(id)}`);
+                if (current() && selectedRef.current === id) {
+                    setDetail(r);
+                    setActionError("");
+                }
+            } catch (e) {
+                if (current() && selectedRef.current === id)
+                    setActionError(errorText((e as Error).message, t));
+            }
+        },
+        [t],
+    );
+    useEffect(() => {
+        detailGate.current.invalidate();
+        setCancelPending(false);
+        if (selectedId) {
+            setDetail(null);
+            setPrice("");
+            setBidMessage("");
+            setMessage("");
+            setComment("");
+            setShare(false);
+            setGeoConsent(false);
+            void loadDetail(selectedId);
+        }
+    }, [selectedId, loadDetail]);
+    async function action(
+        path: string,
+        data: unknown = {},
+        success?: string,
+        method = "POST",
+    ) {
+        if (
+            !selectedId ||
+            selectedRef.current !== selectedId ||
+            detail?.task.id !== selectedId ||
+            busy
+        )
+            return;
+        const taskId = detail.task.id;
+        setBusy(true);
+        setActionError("");
+        try {
+            await api(`/tasks/${encodeURIComponent(taskId)}/${path}`, {
+                method,
+                body: JSON.stringify(data),
+            });
+            if (selectedRef.current === taskId) await loadDetail(taskId);
+            await load();
+            onQuota();
+            if (success) notify(success);
+            return true;
+        } catch (e) {
+            if (selectedRef.current === taskId)
+                setActionError(errorText((e as Error).message, t));
+            return false;
+        } finally {
+            setBusy(false);
+        }
+    }
+    function statusLabel(s: Task["status"]) {
+        return s === "completed" ? t.completedStatus : t[s];
+    }
+    const task = detail?.task;
+    const owner = task?.customerId === user?.id;
+    const assigned = task?.proId === user?.id;
+    const currency = (v: number) =>
+        new Intl.NumberFormat(lang, {
+            style: "currency",
+            currency: "RUB",
+            maximumFractionDigits: 0,
+        }).format(v);
+    async function checkin() {
+        if (!geoConsent) {
+            setActionError(t.consentRequired);
+            return;
+        }
+        if (!navigator.geolocation) {
+            setActionError(t.geoDenied);
+            return;
+        }
+        setBusy(true);
+        navigator.geolocation.getCurrentPosition(
+            (p) => {
+                if (selectedRef.current !== selectedId) {
+                    setBusy(false);
+                    return;
+                }
+                void action(
+                    "checkin",
+                    {
+                        lat: p.coords.latitude,
+                        lng: p.coords.longitude,
+                        consent: true,
+                    },
+                    t.checkinSaved,
+                );
+            },
+            () => {
+                setBusy(false);
+                if (selectedRef.current === selectedId)
+                    setActionError(t.geoDenied);
+            },
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
+        );
+    }
+    return (
+        <section className="task-board">
+            <div className="section-title">
+                <div>
+                    <p className="eyebrow">
+                        {mine ? "YOUR SPACE" : "THE NEIGHBOURHOOD"}
+                    </p>
+                    <h2>{mine ? t.myTasks : t.jobBoard}</h2>
+                    <p>{mine ? t.myTasksSub : t.jobBoardSub}</p>
+                </div>
+                <button className="outline-button" onClick={() => void load()}>
+                    <Icon name="refresh" />
+                    {t.reload}
+                </button>
+            </div>
+            {failure && (
+                <div className="error-banner" role="alert">
+                    {failure}
+                </div>
+            )}
+            {loading ? (
+                <p className="empty-state">{t.loading}</p>
+            ) : mine && !user ? (
+                <div className="empty-state">
+                    <Icon name="user" size={42} />
+                    <h3>{t.signInRequired}</h3>
+                    <button
+                        className="primary-button"
+                        onClick={() => {
+                            setSelectedId(null);
+                            onAuth();
+                        }}
+                    >
+                        {t.login}
+                    </button>
+                </div>
+            ) : tasks.length === 0 ? (
+                <div className="empty-state">
+                    <Icon name="bag" size={42} />
+                    <h3>{t.noTasks}</h3>
+                    <p>{t.noTasksSub}</p>
+                </div>
+            ) : (
+                <div className="task-grid">
+                    {tasks.map((task) => (
+                        <button
+                            className="task-card"
+                            key={task.id}
+                            onClick={() => setSelectedId(task.id)}
+                        >
+                            <span className={`status-pill ${task.status}`}>
+                                {statusLabel(task.status)}
+                            </span>
+                            <span className="task-category">
+                                <Icon name={task.category} />
+                                {t[task.category as "plumbing"] ||
+                                    task.category}
+                            </span>
+                            <h3>{task.title}</h3>
+                            <p>{task.description}</p>
+                            <div className="task-card-bottom">
+                                <span>
+                                    <Icon name="pin" size={16} />
+                                    {task.area}
+                                </span>
+                                <b>
+                                    {task.budget != null
+                                        ? currency(task.budget)
+                                        : t.noPrice}
+                                </b>
+                            </div>
+                            <span className="task-date">
+                                {new Date(task.createdAt).toLocaleDateString(
+                                    lang,
+                                    { day: "numeric", month: "long" },
+                                )}
+                                <Icon name="arrow" size={18} />
+                            </span>
+                        </button>
+                    ))}
+                </div>
+            )}
+            {selectedId && (
+                <Modal
+                    title={t.taskDetail}
+                    closeLabel={t.close}
+                    onClose={() => setSelectedId(null)}
+                    wide
+                >
+                    <div className="task-detail">
+                        {!task ? (
+                            <>
+                                <h2>{t.loading}</h2>
+                                {actionError && (
+                                    <p className="error-banner">
+                                        {actionError}
+                                    </p>
+                                )}
+                            </>
+                        ) : (
+                            <>
+                                <div className="detail-heading">
+                                    <span
+                                        className={`status-pill ${task.status}`}
+                                    >
+                                        {statusLabel(task.status)}
+                                    </span>
+                                    <h2>{task.title}</h2>
+                                    <p className="muted">
+                                        <Icon name="pin" size={16} />
+                                        {task.area} ·{" "}
+                                        {task.budget != null
+                                            ? currency(task.budget)
+                                            : t.noPrice}
+                                    </p>
+                                </div>
+                                <p className="task-description">
+                                    {task.description}
+                                </p>
+                                <div className="notice compact">
+                                    <Icon name="shield" />
+                                    {t.addressHint}
+                                </div>
+                                {actionError && (
+                                    <p className="error-banner" role="alert">
+                                        {actionError}
+                                    </p>
+                                )}
+                                {owner && task.status === "open" && (
+                                    <div className="cancel-task-control">
+                                        {!cancelPending ? (
+                                            <button
+                                                className="text-button"
+                                                onClick={() =>
+                                                    setCancelPending(true)
+                                                }
+                                            >
+                                                {t.cancelTask}
+                                            </button>
+                                        ) : (
+                                            <div className="notice">
+                                                <span>
+                                                    {t.cancelConfirmNote}
+                                                </span>
+                                                <button
+                                                    className="outline-button danger"
+                                                    disabled={busy}
+                                                    onClick={() =>
+                                                        void action("cancel")
+                                                    }
+                                                >
+                                                    {t.cancelConfirm}
+                                                </button>
+                                                <button
+                                                    className="text-button"
+                                                    onClick={() =>
+                                                        setCancelPending(false)
+                                                    }
+                                                >
+                                                    {t.back}
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                                {owner && task.status === "completed" && (
+                                    <button
+                                        className="text-button"
+                                        disabled={busy}
+                                        onClick={() =>
+                                            void action(
+                                                "location-consent",
+                                                {
+                                                    shareApproximateLocation: false,
+                                                },
+                                                t.locationHidden,
+                                                "PATCH",
+                                            )
+                                        }
+                                    >
+                                        <Icon name="pin" size={14} />
+                                        {t.withdrawLocation}
+                                    </button>
+                                )}
+                                {assigned && detail.checkin && (
+                                    <button
+                                        className="text-button"
+                                        disabled={busy}
+                                        onClick={() =>
+                                            void action(
+                                                "checkin",
+                                                {},
+                                                t.locationHidden,
+                                                "DELETE",
+                                            )
+                                        }
+                                    >
+                                        <Icon name="pin" size={14} />
+                                        {t.withdrawLocation}
+                                    </button>
+                                )}
+                                {task.status === "open" &&
+                                    !owner &&
+                                    detail.bids.length === 0 && (
+                                        <div className="detail-section">
+                                            <h3>{t.bid}</h3>
+                                            {!user ? (
+                                                <button
+                                                    className="primary-button"
+                                                    onClick={() => {
+                                                        setSelectedId(null);
+                                                        onAuth();
+                                                    }}
+                                                >
+                                                    {t.login}
+                                                </button>
+                                            ) : (
+                                                <form
+                                                    onSubmit={async (e) => {
+                                                        e.preventDefault();
+                                                        if (
+                                                            await action(
+                                                                "bids",
+                                                                {
+                                                                    price: price
+                                                                        ? Number(
+                                                                              price,
+                                                                          )
+                                                                        : null,
+                                                                    message:
+                                                                        bidMessage,
+                                                                },
+                                                            )
+                                                        ) {
+                                                            setBidMessage("");
+                                                            setPrice("");
+                                                        }
+                                                    }}
+                                                >
+                                                    <label>
+                                                        {t.bidMessage}
+                                                        <textarea
+                                                            required
+                                                            minLength={10}
+                                                            maxLength={2000}
+                                                            value={bidMessage}
+                                                            onChange={(e) =>
+                                                                setBidMessage(
+                                                                    e.target
+                                                                        .value,
+                                                                )
+                                                            }
+                                                        />
+                                                    </label>
+                                                    <label>
+                                                        {t.bidPrice}
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            max="10000000"
+                                                            value={price}
+                                                            onChange={(e) =>
+                                                                setPrice(
+                                                                    e.target
+                                                                        .value,
+                                                                )
+                                                            }
+                                                        />
+                                                    </label>
+                                                    <button
+                                                        className="primary-button"
+                                                        disabled={busy}
+                                                    >
+                                                        {t.send}
+                                                        <Icon name="arrow" />
+                                                    </button>
+                                                </form>
+                                            )}
+                                        </div>
+                                    )}
+                                {(owner ||
+                                    assigned ||
+                                    detail.bids.length > 0) && (
+                                    <div className="detail-section">
+                                        <h3>
+                                            {t.bids}{" "}
+                                            <span className="count">
+                                                {detail.bids.length}
+                                            </span>
+                                        </h3>
+                                        {detail.bids.length === 0 ? (
+                                            <p className="muted">{t.noBids}</p>
+                                        ) : (
+                                            detail.bids.map((b) => (
+                                                <div
+                                                    className="bid-card"
+                                                    key={b.id}
+                                                >
+                                                    <div>
+                                                        <strong>
+                                                            {b.proName}
+                                                        </strong>
+                                                        <b>
+                                                            {b.price != null
+                                                                ? currency(
+                                                                      b.price,
+                                                                  )
+                                                                : t.noPrice}
+                                                        </b>
+                                                    </div>
+                                                    <p>{b.message}</p>
+                                                    {owner &&
+                                                        task.status ===
+                                                            "open" && (
+                                                            <button
+                                                                disabled={busy}
+                                                                className="outline-button"
+                                                                onClick={() =>
+                                                                    void action(
+                                                                        "select",
+                                                                        {
+                                                                            bidId: b.id,
+                                                                        },
+                                                                    )
+                                                                }
+                                                            >
+                                                                {t.selectPro}
+                                                                <Icon
+                                                                    name="check"
+                                                                    size={16}
+                                                                />
+                                                            </button>
+                                                        )}
+                                                    {task.proId === b.proId &&
+                                                        task.status !==
+                                                            "open" && (
+                                                            <span className="badge">
+                                                                <Icon
+                                                                    name="check"
+                                                                    size={14}
+                                                                />
+                                                                {t.chosen}
+                                                            </span>
+                                                        )}
+                                                </div>
+                                            ))
+                                        )}
+                                    </div>
+                                )}
+                                {assigned &&
+                                    [
+                                        "assigned",
+                                        "completion_requested",
+                                    ].includes(task.status) && (
+                                        <div className="detail-section">
+                                            <h3>{t.works}</h3>
+                                            <label className="check-label">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={geoConsent}
+                                                    onChange={(e) =>
+                                                        setGeoConsent(
+                                                            e.target.checked,
+                                                        )
+                                                    }
+                                                />
+                                                <span>{t.checkinConsent}</span>
+                                            </label>
+                                            <button
+                                                className="outline-button"
+                                                disabled={busy}
+                                                onClick={() => void checkin()}
+                                            >
+                                                <Icon name="locate" />
+                                                {t.checkin}
+                                            </button>
+                                            {task.status === "assigned" && (
+                                                <button
+                                                    className="primary-button full"
+                                                    disabled={busy}
+                                                    onClick={() =>
+                                                        void action("complete")
+                                                    }
+                                                >
+                                                    {t.requestComplete}
+                                                    <Icon name="check" />
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
+                                {owner &&
+                                    task.status === "completion_requested" && (
+                                        <div className="detail-section confirmation">
+                                            <h3>{t.confirmComplete}</h3>
+                                            <label className="check-label">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={share}
+                                                    onChange={(e) =>
+                                                        setShare(
+                                                            e.target.checked,
+                                                        )
+                                                    }
+                                                />
+                                                <span>{t.consentCustomer}</span>
+                                            </label>
+                                            <button
+                                                className="primary-button"
+                                                disabled={busy}
+                                                onClick={() =>
+                                                    void action("confirm", {
+                                                        shareApproximateLocation:
+                                                            share,
+                                                    })
+                                                }
+                                            >
+                                                {t.confirmComplete}
+                                                <Icon name="check" />
+                                            </button>
+                                        </div>
+                                    )}
+                                {(owner || assigned) &&
+                                    [
+                                        "assigned",
+                                        "completion_requested",
+                                    ].includes(task.status) && (
+                                        <form
+                                            className="inline-form"
+                                            onSubmit={async (e) => {
+                                                e.preventDefault();
+                                                const f = new FormData(
+                                                    e.currentTarget,
+                                                );
+                                                await action("dispute", {
+                                                    reason: f.get("reason"),
+                                                });
+                                            }}
+                                        >
+                                            <input
+                                                name="reason"
+                                                aria-label={t.reportReason}
+                                                placeholder={t.reportReason}
+                                                required
+                                                minLength={10}
+                                                maxLength={2000}
+                                            />
+                                            <button
+                                                disabled={busy}
+                                                className="outline-button danger"
+                                                type="submit"
+                                            >
+                                                {t.dispute}
+                                            </button>
+                                        </form>
+                                    )}
+                                {owner &&
+                                    task.status === "completed" &&
+                                    !detail.review && (
+                                        <form
+                                            className="detail-section review-form"
+                                            onSubmit={async (e) => {
+                                                e.preventDefault();
+                                                await action(
+                                                    "review",
+                                                    { rating, comment },
+                                                    t.reviewSaved,
+                                                );
+                                            }}
+                                        >
+                                            <h3>{t.leaveReview}</h3>
+                                            <div
+                                                className="rating-picker"
+                                                aria-label={t.rate}
+                                            >
+                                                {[1, 2, 3, 4, 5].map((n) => (
+                                                    <button
+                                                        aria-label={`${n}/5`}
+                                                        aria-pressed={
+                                                            rating === n
+                                                        }
+                                                        type="button"
+                                                        key={n}
+                                                        onClick={() =>
+                                                            setRating(n)
+                                                        }
+                                                        className={
+                                                            n <= rating
+                                                                ? "filled"
+                                                                : ""
+                                                        }
+                                                    >
+                                                        <Icon
+                                                            name="star"
+                                                            size={30}
+                                                        />
+                                                    </button>
+                                                ))}
+                                            </div>
+                                            <textarea
+                                                aria-label={t.reviewComment}
+                                                placeholder={t.reviewComment}
+                                                minLength={10}
+                                                maxLength={2000}
+                                                required
+                                                value={comment}
+                                                onChange={(e) =>
+                                                    setComment(e.target.value)
+                                                }
+                                            />
+                                            <button
+                                                className="primary-button"
+                                                disabled={busy}
+                                            >
+                                                {t.leaveReview}
+                                            </button>
+                                        </form>
+                                    )}
+                                {detail.review && (
+                                    <div className="review-card">
+                                        <strong>
+                                            {detail.review.authorName}
+                                        </strong>
+                                        <span className="stars">
+                                            {"★".repeat(detail.review.rating)}
+                                        </span>
+                                        <p>{detail.review.comment}</p>
+                                        <span className="badge">
+                                            <Icon name="check" size={14} />
+                                            {t.proof}
+                                        </span>
+                                    </div>
+                                )}
+                                {(owner || assigned) &&
+                                    task.status !== "open" && (
+                                        <div className="detail-section">
+                                            <div className="section-inline">
+                                                <h3>{t.messages}</h3>
+                                                <button
+                                                    className="icon-button"
+                                                    aria-label={t.reload}
+                                                    onClick={() =>
+                                                        void loadDetail(task.id)
+                                                    }
+                                                >
+                                                    <Icon
+                                                        name="refresh"
+                                                        size={18}
+                                                    />
+                                                </button>
+                                            </div>
+                                            <p className="small muted">
+                                                {t.privateChat}
+                                            </p>
+                                            <div className="messages">
+                                                {detail.messages.length ===
+                                                0 ? (
+                                                    <p className="muted small">
+                                                        {t.noMessages}
+                                                    </p>
+                                                ) : (
+                                                    detail.messages.map((m) => (
+                                                        <div
+                                                            key={m.id}
+                                                            className={`chat-message ${m.senderId === user?.id ? "own" : ""}`}
+                                                        >
+                                                            <strong>
+                                                                {m.senderId ===
+                                                                user?.id
+                                                                    ? t.me
+                                                                    : m.senderName}
+                                                            </strong>
+                                                            <p>{m.body}</p>
+                                                            <time>
+                                                                {new Date(
+                                                                    m.createdAt,
+                                                                ).toLocaleTimeString(
+                                                                    lang,
+                                                                    {
+                                                                        hour: "2-digit",
+                                                                        minute: "2-digit",
+                                                                    },
+                                                                )}
+                                                            </time>
+                                                        </div>
+                                                    ))
+                                                )}
+                                            </div>
+                                            <form
+                                                className="inline-form"
+                                                onSubmit={async (e) => {
+                                                    e.preventDefault();
+                                                    if (
+                                                        await action(
+                                                            "messages",
+                                                            { body: message },
+                                                        )
+                                                    )
+                                                        setMessage("");
+                                                }}
+                                            >
+                                                <input
+                                                    value={message}
+                                                    onChange={(e) =>
+                                                        setMessage(
+                                                            e.target.value,
+                                                        )
+                                                    }
+                                                    placeholder={
+                                                        t.messagePlaceholder
+                                                    }
+                                                    aria-label={
+                                                        t.messagePlaceholder
+                                                    }
+                                                    required
+                                                    maxLength={4000}
+                                                />
+                                                <button
+                                                    className="primary-button"
+                                                    disabled={busy}
+                                                    aria-label={t.send}
+                                                >
+                                                    <Icon name="send" />
+                                                </button>
+                                            </form>
+                                            <p className="small muted">
+                                                {t.contactHint}
+                                            </p>
+                                        </div>
+                                    )}
+                            </>
+                        )}
+                    </div>
+                </Modal>
+            )}
+        </section>
+    );
+}
