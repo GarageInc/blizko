@@ -147,12 +147,12 @@ export default function LocalMap({
                     const popup = document.createElement("div");
                     popup.className = "map-group-popup";
                     const heading = document.createElement("strong");
-                    heading.textContent = `${t.mapLegend}: ${group.length}`;
+                    heading.textContent = `${exampleMode ? examples.professionals : t.mapLegend}: ${group.length}`;
                     popup.appendChild(heading);
                     for (const profile of group) {
                         const button = document.createElement("button");
                         button.type = "button";
-                        button.textContent = `${profile.name} · ${profile.reviewCount ? `★ ${profile.rating.toFixed(1)}` : t.noRating}`;
+                        button.textContent = `${profile.demonstration ? examples.badge + " · " : ""}${profile.name} · ${profile.reviewCount ? `★ ${profile.rating.toFixed(1)}` : t.noRating}`;
                         button.addEventListener("click", () => {
                             map.current?.closePopup();
                             selectRef.current(profile.id);
@@ -221,7 +221,7 @@ export default function LocalMap({
         return () => {
             stopped = true;
         };
-    }, [profiles, selected, ready, works, center[0], center[1], t, examples]);
+    }, [profiles, selected, ready, works, center[0], center[1], t, examples, exampleMode]);
     return (
         <div className="map-shell">
             <div
