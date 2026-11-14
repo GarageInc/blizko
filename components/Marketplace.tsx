@@ -28,6 +28,9 @@ import {
 } from "../lib/client/geography";
 import Icon from "./Icon";
 import NeighborhoodInsights from "./NeighborhoodInsights";
+import ExampleProfileDetails from "./ExampleProfileDetails";
+import { createExampleCatalog, shouldShowExampleCatalog } from "../lib/client/example-catalog";
+import { exampleWords } from "../lib/client/example-text";
 import { discoveryWords, taskSuggestions } from "../lib/client/discovery-text";
 import { useAppRoute } from "../lib/client/use-app-route";
 import { parseRoute, routeUrl, type Dialog } from "../lib/client/navigation";
@@ -87,6 +90,7 @@ export default function Marketplace() {
     const t = dictionaries[lang];
     const u = uxWords[lang];
     const d = discoveryWords[lang];
+    const examples = exampleWords[lang];
     const { route, navigate, dismiss } = useAppRoute();
     const routeRef = useRef(route);
     routeRef.current = route;
@@ -108,6 +112,19 @@ export default function Marketplace() {
         navigate({ dialog, pro: null, task: null });
 
     const [profiles, setProfiles] = useState<Profile[]>([]);
+    const [examplesLoaded, setExamplesLoaded] = useState(false);
+    const [examplesEnabled, setExamplesEnabled] = useState(true);
+    const [exampleSeed, setExampleSeed] = useState(42);
+    useEffect(() => {
+        let seed = Math.floor(Math.random() * 4294967296);
+        try {
+            const saved = sessionStorage.getItem("blizko:example-seed:v1");
+            const parsed = saved === null ? NaN : Number(saved);
+            if (Number.isInteger(parsed) && parsed >= 0 && parsed < 4294967296) seed = parsed;
+            sessionStorage.setItem("blizko:example-seed:v1", String(seed));
+        } catch {}
+        setExampleSeed(seed);
+    }, []);
     const [identityReady, setIdentityReady] = useState(false);
     const [returnTask, setReturnTask] = useState<string | null>(null);
     const [ownProfile, setOwnProfile] = useState<Profile | null>(null);
@@ -232,6 +249,7 @@ export default function Marketplace() {
     }, []);
     const loadProfiles = useCallback(async () => {
         const current = profileGate.current.begin();
+        setExamplesLoaded(false);
         setLoadError("");
         try {
             const params = new URLSearchParams({
@@ -245,7 +263,10 @@ export default function Marketplace() {
             if (onlyAvailable) params.set("available", "true");
             if (onlyVerified) params.set("verified", "true");
             const r = await api<{ profiles: Profile[]; }>(`/profiles?${params}`);
-            if (current()) setProfiles(r.profiles);
+            if (current()) {
+                setProfiles(r.profiles);
+                setExamplesLoaded(true);
+            }
         } catch (e) {
             if (current()) setLoadError((e as Error).message);
         } finally {
@@ -324,8 +345,12 @@ export default function Marketplace() {
     useEffect(() => {
         setFormError("");
     }, [modal]);
+    const exampleMode = shouldShowExampleCatalog({ loaded: examplesLoaded, failed: Boolean(loadError), realCount: profiles.length, enabled: examplesEnabled });
+    const exampleCatalog = useMemo(() => createExampleCatalog(center, lang, exampleSeed), [center[0], center[1], lang, exampleSeed]);
+    const catalogProfiles = exampleMode ? exampleCatalog.map((entry) => entry.profile) : profiles;
+    const selectedExample = exampleMode ? exampleCatalog.find((entry) => entry.profile.id === selected) : undefined;
     const shown = useMemo(() => {
-        const source = profiles.map((p) =>
+        const source = catalogProfiles.map((p) =>
             visibleProfile(p, Boolean(me.user), lang),
         );
         const q = search.toLocaleLowerCase(lang);
@@ -338,7 +363,7 @@ export default function Marketplace() {
                 (p) =>
                     (category === "all" || p.category === category) &&
                     (!onlyAvailable || p.available) &&
-                    (!onlyVerified || p.completedCount > 0) &&
+                    (!onlyVerified || (!p.demonstration && p.completedCount > 0)) &&
                     (p.distanceKm || 0) <= 30 &&
                     (!q ||
                         serviceMatches(p.category, q) ||
@@ -353,7 +378,7 @@ export default function Marketplace() {
                     : (a.distanceKm || 0) - (b.distanceKm || 0),
             );
     }, [
-        profiles,
+        catalogProfiles,
         t,
         lang,
         search,
@@ -364,7 +389,7 @@ export default function Marketplace() {
         me.user,
         sort,
     ]);
-    const allProfiles = profiles.map((p) =>
+    const allProfiles = catalogProfiles.map((p) =>
         visibleProfile(p, Boolean(me.user), lang),
     );
     const selectedProfile =
@@ -376,7 +401,7 @@ export default function Marketplace() {
         setWorks([]);
         setDetailProfile(null);
         setDetailLoading(Boolean(selected));
-        if (!selected) {
+        if (!selected || selected.startsWith("example-")) {
             setDetailLoading(false);
             return;
         }
@@ -954,7 +979,7 @@ export default function Marketplace() {
                 )}
                 {tab === "pros" ? (
                     <>
-                        {!me.user && (
+                        {!me.user && !exampleMode && (
                             <div className="guest-access-note">
                                 <Icon name="shield" size={19} />
                                 <p>
@@ -1021,6 +1046,15 @@ export default function Marketplace() {
                             </div>
                         )}
 
+                        {exampleMode && (
+                            <aside className="example-catalog-notice" aria-label={examples.title}>
+                                <div><span className="example-badge">{examples.badge}</span><strong>{examples.title}</strong><p>{examples.notice}</p></div>
+                                <button className="outline-button" onClick={() => { setExamplesEnabled(false); navigate({ dialog: null, pro: null }, true); }}>{examples.hide}</button>
+                            </aside>
+                        )}
+                        {!exampleMode && examplesLoaded && !loadError && !profiles.length && (
+                            <button className="text-button show-examples" onClick={() => setExamplesEnabled(true)}>{examples.show}<Icon name="arrow" size={16} /></button>
+                        )}
                         <div className="mobile-map-toggle">
                             <button
                                 className={
@@ -1043,7 +1077,7 @@ export default function Marketplace() {
                             <section className="results-panel">
                                 <div className="results-heading">
                                     <h2>
-                                        {t.nearby}
+                                        {exampleMode ? examples.professionals : t.nearby}
                                         <span>{shown.length}</span>
                                     </h2>
                                     <label className="sort-select">
@@ -1073,11 +1107,13 @@ export default function Marketplace() {
                                         shown.map((p, i) => (
                                             <article
                                                 className={`pro-card ${selected === p.id ? "selected" : ""}`}
+                                                data-example={p.demonstration || undefined}
                                                 key={p.id}
                                                 style={{
                                                     animationDelay: `${i * 60}ms`,
                                                 }}
                                             >
+                                                {p.demonstration && <span className="example-badge card-example-badge">{examples.badge}</span>}
                                                 <div className="pro-main">
                                                     <button
                                                         className="avatar-button"
@@ -1104,7 +1140,7 @@ export default function Marketplace() {
                                                                     {p.name}
                                                                 </h3>
                                                             </button>
-                                                            {p.completedCount >
+                                                            {!p.demonstration && p.completedCount >
                                                                 0 && (
                                                                 <Icon
                                                                     name="shield"
@@ -1164,10 +1200,10 @@ export default function Marketplace() {
                                                             name="pin"
                                                             size={14}
                                                         />
-                                                        {p.distanceKm?.toFixed(
+                                                        {p.demonstration ? examples.area : <>{p.distanceKm?.toFixed(
                                                             1,
                                                         )}{" "}
-                                                        {t.distance}
+                                                        {t.distance}</>}
                                                     </span>
                                                     <span
                                                         className={
@@ -1179,7 +1215,7 @@ export default function Marketplace() {
                                                         <i
                                                             className={`dot ${p.available ? "sage" : "gray"}`}
                                                         />
-                                                        {p.available
+                                                        {p.demonstration ? examples.status : p.available
                                                             ? t.today
                                                             : t.busy}
                                                     </span>
@@ -1187,10 +1223,10 @@ export default function Marketplace() {
                                                 <div className="pro-card-bottom">
                                                     <span className="confirmed-mini">
                                                         <Icon
-                                                            name="check"
+                                                            name={p.demonstration ? "info" : "check"}
                                                             size={14}
                                                         />
-                                                        {completedCountLabel(
+                                                        {p.demonstration ? examples.works : completedCountLabel(
                                                             p.completedCount,
                                                             lang,
                                                         )}
@@ -1292,8 +1328,10 @@ export default function Marketplace() {
                                     center={center}
                                     onSelect={selectProfile}
                                     t={t}
+                                    exampleMode={exampleMode}
+                                    lang={lang}
                                     works={
-                                        me.user &&
+                                        selectedExample ? selectedExample.works : exampleMode ? exampleCatalog.flatMap((entry) => entry.works) : me.user &&
                                         shown.some((p) => p.id === selected)
                                             ? works
                                             : []
@@ -1906,7 +1944,10 @@ export default function Marketplace() {
                             </button>
                         </>
                     )}
-                    {modal === "profile" && selectedProfile?.anonymous && (
+                    {modal === "profile" && selectedProfile?.demonstration && selectedExample && (
+                        <ExampleProfileDetails entry={selectedExample} profile={selectedProfile} lang={lang} t={t} onCreate={() => requireAuth("create", selectedProfile.category, null)} />
+                    )}
+                    {modal === "profile" && selectedProfile?.anonymous && !selectedProfile.demonstration && (
                         <div className="guest-profile">
                             <span className="badge">
                                 {t[selectedProfile.category]}

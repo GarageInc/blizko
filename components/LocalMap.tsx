@@ -2,15 +2,17 @@
 import { useEffect, useRef, useState } from "react";
 import type { Map as LeafletMap, LayerGroup } from "leaflet";
 import type { Profile } from "../lib/server/contracts";
-import type { Text } from "../lib/client/i18n";
+import type { Lang, Text } from "../lib/client/i18n";
 import "leaflet/dist/leaflet.css";
 import { groupProfilesByLocation } from "../lib/client/map-groups";
+import { exampleWords } from "../lib/client/example-text";
 export interface WorkPoint {
     id: string;
     lat: number;
     lng: number;
     taskTitle?: string;
     completedAt?: string;
+    demonstration?: boolean;
 }
 interface Props {
     profiles: Profile[];
@@ -18,7 +20,9 @@ interface Props {
     center: [number, number];
     onSelect: (id: string) => void;
     t: Text;
+    lang: Lang;
     works?: WorkPoint[];
+    exampleMode?: boolean;
 }
 export default function LocalMap({
     profiles,
@@ -26,8 +30,11 @@ export default function LocalMap({
     center,
     onSelect,
     t,
+    lang,
     works = [],
+    exampleMode = false,
 }: Props) {
+    const examples = exampleWords[lang];
     const container = useRef<HTMLDivElement>(null);
     const map = useRef<LeafletMap | null>(null);
     const markers = useRef<LayerGroup | null>(null);
@@ -111,7 +118,7 @@ export default function LocalMap({
                     grouped = group.length > 1;
                 const active = group.some((profile) => profile.id === selected);
                 const el = document.createElement("div");
-                el.className = `rating-pin ${active ? "is-selected" : ""} ${grouped ? "group-pin" : ""}`;
+                el.className = `rating-pin ${p.demonstration ? "example-pin" : ""} ${active ? "is-selected" : ""} ${grouped ? "group-pin" : ""}`;
                 const star = document.createElement("span");
                 star.className = "pin-star";
                 star.textContent = grouped ? "●" : "★";
@@ -132,7 +139,7 @@ export default function LocalMap({
                         iconSize: [67, 39],
                         iconAnchor: [33, 47],
                     }),
-                    title: grouped ? `${t.mapLegend}: ${group.length}` : p.name,
+                    title: `${p.demonstration ? examples.badge + " · " : ""}${grouped ? `${t.mapLegend}: ${group.length}` : p.name}`,
                     keyboard: true,
                     zIndexOffset: active ? 1000 : 100,
                 }).addTo(markers.current);
@@ -180,14 +187,14 @@ export default function LocalMap({
                     fillOpacity: 0.95,
                 })
                     .addTo(markers.current)
-                    .bindTooltip(t.worksLegend);
+                    .bindTooltip(work.demonstration ? examples.works : t.worksLegend);
                 const content = document.createElement("div");
                 content.className = "work-popup";
                 const heading = document.createElement("strong");
                 heading.textContent = t[(work as WorkPoint).taskTitle as "plumbing"] ||
                       t.worksLegend;
                 const proof = document.createElement("p");
-                proof.textContent = t.proof;
+                proof.textContent = work.demonstration ? examples.generated : t.proof;
                 content.appendChild(heading);
                 content.appendChild(proof);
                 if ((work as WorkPoint).completedAt) {
@@ -214,7 +221,7 @@ export default function LocalMap({
         return () => {
             stopped = true;
         };
-    }, [profiles, selected, ready, works, center[0], center[1], t]);
+    }, [profiles, selected, ready, works, center[0], center[1], t, examples]);
     return (
         <div className="map-shell">
             <div
@@ -228,24 +235,24 @@ export default function LocalMap({
                 </div>
             )}
             <div className="map-heading">
-                <span className="map-kicker">BLIZKO MAP</span>
-                <h3>{t.mapTitle}</h3>
-                <p>{t.mapSubtitle}</p>
+                <span className="map-kicker">{exampleMode ? examples.badge : "BLIZKO MAP"}</span>
+                <h3>{exampleMode ? examples.mapTitle : t.mapTitle}</h3>
+                <p>{exampleMode ? examples.generated : t.mapSubtitle}</p>
             </div>
             <div className="map-key">
                 <span>
                     <i className="dot dark" />
-                    {t.mapLegend}
+                    {exampleMode ? examples.professionals : t.mapLegend}
                 </span>
                 <span>
                     <i className="dot sage" />
-                    {t.worksLegend}
+                    {exampleMode ? examples.works : t.worksLegend}
                 </span>
 
             </div>
             <div className="map-note">
                 <span>⌁</span>
-                {t.mapNote}
+                {exampleMode ? examples.mapNote : t.mapNote}
             </div>
         </div>
     );

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { handleApi } from "../lib/server/api.ts";
 import { createSession, handleOAuth, upsertIdentity } from "../lib/server/auth.ts";
 import { taskSuggestions } from "../lib/client/discovery-text.ts";
+import { createExampleCatalog } from "../lib/client/example-catalog.ts";
 
 // Execute the generated production migrations and production SQL, not a fake domain implementation.
 function fixture() {
@@ -539,5 +540,23 @@ test("every suggested task finds its real service category in guest search in al
                 assert.equal(result.profiles[0].name, "");
             }
         }
+    } finally { f.sqlite.close(); }
+});
+
+test("client examples never become real profiles, invitations or neighborhood counts", async () => {
+    const f = fixture();
+    try {
+        const pro = await f.professional("Real professional");
+        const customer = await f.identity("Real customer");
+        const examples = createExampleCatalog([55.75, 37.61], "ru", 123);
+        const catalog = await (await f.request("profiles")).json() as { profiles: { id: string }[] };
+        assert.deepEqual(catalog.profiles.map((p) => p.id), [pro.user.id]);
+        assert.equal((await f.request(`profiles/${examples[0].profile.id}`, "GET", undefined, customer.cookie)).status, 404);
+        const invitation = await f.request("tasks", "POST", { title: "Real request for help", description: "Replace a kitchen tap with a new one", category: "plumbing", lat: 55.75, lng: 37.61, area: "Test area", invitedProId: examples[0].profile.id }, customer.cookie);
+        assert.equal(invitation.status, 409);
+        assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM tasks").get()!.count, 0);
+        const stats = await (await f.request("profile/neighborhood", "GET", undefined, pro.cookie)).json() as { neighborhood: { nearbyPros: number; openTasks: number } };
+        assert.equal(stats.neighborhood.nearbyPros, 0);
+        assert.equal(stats.neighborhood.openTasks, 0);
     } finally { f.sqlite.close(); }
 });

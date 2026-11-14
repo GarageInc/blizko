@@ -2,6 +2,8 @@
 
 The Vinext route `app/api/[...path]/route.ts` passes the actual request to `handleApi` with the D1 binding. It does not use localStorage or seed production data. Shared response fields are in `lib/server/contracts.ts`. JSON errors are `{error:{code},requestId}`; the UI translates `code`. Responses use `Cache-Control: no-store`.
 
+Anonymous illustrative profiles/reviews/work points are generated only in the client after a successful empty catalog response. They never appear in API responses, database rows, real ratings or neighborhood counts. `Profile.demonstration` is a client presentation flag, not a server-granted identity or entitlement. Example IDs cannot resolve to real profile details or invitation targets. The client does not request full details for these IDs or offer contact/invitation actions. Demo locations and review text remain visibly illustrative after sign-in. The confirmed-work filter excludes examples. A per-tab random seed keeps the generated presentation stable through reloads without storing personal data; blocked session storage does not block browsing.
+
 Mutation bodies are JSON objects, including `{}` for actions without fields. Same-origin checks reject foreign Origin and cross-site Fetch Metadata. Session cookies are HttpOnly, SameSite=Lax, and Secure on HTTPS. Missing authentication gives 401; ownership failures 403; invalid state 409; daily limits 429. Inputs have type/length/range validation and request bodies are capped at 16 KiB.
 
 ## Routes
