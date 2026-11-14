@@ -10,6 +10,11 @@ import type {
 } from "../lib/server/contracts";
 import { api, post } from "../lib/client/api";
 import {
+    canApplyEntryLocation,
+    createEntryLocator,
+    requestApproximateLocation,
+} from "../lib/client/geolocation";
+import {
     dictionaries,
     detectLanguage,
     errorText,
@@ -82,6 +87,17 @@ export default function Marketplace() {
     const t = dictionaries[lang];
     const u = uxWords[lang];
     const { route, navigate, dismiss } = useAppRoute();
+    const routeRef = useRef(route);
+    routeRef.current = route;
+    const entryLocator = useRef(createEntryLocator());
+    const locationGate = useRef(createRequestGate());
+    const mounted = useRef(false);
+    useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
     const tab = route.tab,
         modal = route.dialog;
     const setTab = (tab: typeof route.tab) => {
@@ -152,10 +168,15 @@ export default function Marketplace() {
         route.lat !== null && route.lng !== null
             ? [route.lat, route.lng]
             : districts[route.district]?.center || defaultCenter;
-    const setCenter = (point: [number, number]) =>
+    const setCenter = (point: [number, number]) => {
+        locationGate.current.invalidate();
         navigate({ lat: point[0], lng: point[1] }, true);
+    };
     const districtIndex = route.district;
-    const setDistrictIndex = (district: number) => navigate({ district }, true);
+    const setDistrictIndex = (district: number) => {
+        locationGate.current.invalidate();
+        navigate({ district }, true);
+    };
     const [profileCoords, setProfileCoords] = useState<[number, number] | null>(
         null,
     );
@@ -177,6 +198,28 @@ export default function Marketplace() {
         setFormError("");
     }, [dismiss, modal]);
     const notify = useCallback((s: string) => setToast(s), []);
+    useEffect(() => {
+        if (!identityReady) return;
+        entryLocator.current.request(() => window.sessionStorage, () => {
+            const start = routeRef.current;
+            const current = locationGate.current.begin();
+            const params = new URLSearchParams(location.search);
+            const explicitArea = ["lat", "lng", "district"].some((key) =>
+                params.has(key),
+            );
+            requestApproximateLocation(navigator.geolocation, (point) => {
+                const latest = routeRef.current;
+                // A selected/shared area and changes made while GPS is pending win.
+                if (
+                    !mounted.current || !current() || explicitArea ||
+                    !canApplyEntryLocation(start, latest)
+                ) return;
+                navigate({ lat: point[0], lng: point[1], district: -1 }, true);
+            }, () => {
+                if (mounted.current && current()) notify(t.geoDenied);
+            });
+        });
+    }, [identityReady, me.user?.id, navigate, notify, t.geoDenied]);
     const refreshMe = useCallback(async () => {
         const current = identityGate.current.begin();
         try {
@@ -580,16 +623,12 @@ export default function Marketplace() {
         }
     }
     function locate(closeAfter = true) {
-        if (!navigator.geolocation) {
-            notify(t.geoDenied);
-            return;
-        }
-        navigator.geolocation.getCurrentPosition(
-            (p) => {
-                const point: [number, number] = [
-                    p.coords.latitude,
-                    p.coords.longitude,
-                ];
+        const current = locationGate.current.begin();
+        const start = routeRef.current;
+        requestApproximateLocation(
+            navigator.geolocation,
+            (point) => {
+                if (!mounted.current || !current() || routeRef.current !== start) return;
                 if (closeAfter) {
                     navigate(
                         {
@@ -606,8 +645,9 @@ export default function Marketplace() {
                     notify(t.locationUpdated);
                 }
             },
-            () => notify(t.geoDenied),
-            { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
+            () => {
+                if (mounted.current && current()) notify(t.geoDenied);
+            },
         );
     }
     async function shareLink(kind: "pro" | "task", id: string) {
