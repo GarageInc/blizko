@@ -33,7 +33,7 @@ npm run dev -- --port 5187
 
 Вход через Яндекс, VK, Google и X реализован на сервере с PKCE, одноразовым state и HttpOnly-сессией. Для реального входа нужны зарегистрированные приложения и секреты. Настройка и callback URL: [docs/auth.md](docs/auth.md). Неподключённые способы отмечены в интерфейсе.
 
-На приватном Sites-превью доступен вход через ChatGPT. `SITES_AUTH_ENABLED=true` допустим **только за доверенным Sites gateway**, который очищает поддельные identity headers. На отдельном Worker оставьте выключенным. `APP_ORIGIN` должен совпадать с адресом приложения. Имена настроек — в [.env.example](.env.example); локальные значения — в игнорируемом `.dev.vars`, production — в runtime secrets хостинга.
+В опубликованном Sites-приложении карта доступна без регистрации, а для открытия имён и работы с заданиями доступен вход через ChatGPT. `SITES_AUTH_ENABLED=true` допустим **только за доверенным Sites gateway**, который очищает поддельные identity headers. На отдельном Worker оставьте выключенным. `APP_ORIGIN` должен совпадать с адресом приложения. Имена настроек — в [.env.example](.env.example); локальные значения — в игнорируемом `.dev.vars`, production — в runtime secrets хостинга.
 
 Манифест `.openai/hosting.json` связывает приложение с Sites и D1; `scripts/vite/sites-vite-plugin.ts` включает SQL-миграции в артефакт публикации. `npm run build` также подходит для отдельного Cloudflare Worker с настройкой реального D1 binding.
 
