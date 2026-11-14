@@ -1,3 +1,5 @@
+import type { Category } from "../server/contracts";
+import { matchingServiceCategories } from "../services.ts";
 import type { Lang } from "./i18n";
 const ru = {
     loginUnavailable:
@@ -208,17 +210,5 @@ const de: Ux = {
 };
 export const uxWords = { ru, en, de };
 export function serviceMatches(category: string, query: string) {
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    const words: Record<string, string> = {
-        plumbing:
-            "plumbing plumber tap faucet sink drain сантех сантехника кран трубы смеситель засор унитаз sanitär wasser armatur rohr",
-        electrical:
-            "electrical electrician socket light электрика электрик розетка свет люстра провод elektro strom steckdose lampe",
-        handyman:
-            "handyman repair furniture shelf мелкий ремонт мастер полка мебель сборка reparatur möbel montage regal",
-    };
-    return (words[category] || category)
-        .split(" ")
-        .some((word) => word.includes(q) || q.includes(word));
+    return !query.trim() || matchingServiceCategories(query).includes(category as Category);
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { demoProfiles } from "../lib/client/demo.ts";
+import { demoProfiles } from "./fixtures/profiles.ts";
 import { dictionaries } from "../lib/client/i18n.ts";
 import { visibleProfile } from "../lib/client/guest-profile.ts";
 import { serviceMatches } from "../lib/client/ux-text.ts";

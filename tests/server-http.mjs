@@ -24,6 +24,13 @@ if (existing.response.status === 404) {
 assert.equal((await api(`profiles/${proId}`)).response.status, 401);
 const ownProfile = await api("profile", { cookie: pro });
 assert.equal(ownProfile.data.profile.id, proId);
+assert.equal((await api("profile/neighborhood")).response.status, 401);
+const neighborhood = await api("profile/neighborhood", { cookie: pro });
+assert.equal(neighborhood.response.status, 200);
+assert.equal(neighborhood.data.neighborhood.radiusKm, 30);
+assert.equal(neighborhood.data.neighborhood.category, ownProfile.data.profile.category);
+assert.ok(Number.isInteger(neighborhood.data.neighborhood.nearbyPros));
+assert.ok(neighborhood.data.neighborhood.nearbyPros >= 0);
 const teaser = await api(`profiles?profileId=${encodeURIComponent(proId)}&lat=${ownProfile.data.profile.lat}&lng=${ownProfile.data.profile.lng}&radiusKm=30&sort=distance`);
 assert.equal(teaser.response.status, 200, JSON.stringify(teaser.data));
 assert.equal(teaser.data.profiles[0].anonymous, true);
@@ -32,6 +39,9 @@ const created = await api("tasks", { method: "POST", cookie: customer, body: { t
 assert.equal(created.response.status, 201, JSON.stringify(created.data));
 const taskId = created.data.task.id;
 assert.equal(created.data.task.invitedProId, proId);
+const localTasks = await api("tasks?nearby=true&category=plumbing", { cookie: pro });
+assert.equal(localTasks.response.status, 200);
+assert.equal(localTasks.data.tasks.some(task => task.id === taskId), true);
 assert.equal((await api(`tasks/${taskId}`)).response.status, 404);
 assert.equal((await api("tasks")).data.tasks.some(task => task.id === taskId), false);
 assert.equal((await api("tasks?mine=true", { cookie: pro })).data.tasks.some(task => task.id === taskId), true);

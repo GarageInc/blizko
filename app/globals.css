@@ -555,35 +555,6 @@ main {
     opacity: 0.6;
     margin: 0;
 }
-.data-mode {
-    display: flex;
-    border: 1px solid #e0e5d7;
-    padding: 3px;
-    border-radius: 8px;
-    font-size: 9px;
-}
-.data-mode button {
-    padding: 5px 9px;
-    border-radius: 5px;
-    color: #8a9381;
-}
-.data-mode button.active {
-    background: white;
-    color: var(--ink);
-    box-shadow: 0 1px 4px #24382e0a;
-}
-.demo-notice {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    background: #f1f2e9;
-    color: #969e8a;
-    font-size: 9px;
-    padding: 8px 12px;
-    border-radius: 7px;
-    margin: 0 0 13px;
-    line-height: 1.5;
-}
 .discovery-grid {
     display: grid;
     grid-template-columns: 380px minmax(0, 1fr);
@@ -2340,12 +2311,6 @@ footer > button:first-of-type {
     .work-filter > svg {
         display: none;
     }
-    .data-mode {
-        font-size: 8px;
-    }
-    .data-mode button {
-        padding: 5px 6px;
-    }
     .discovery-grid {
         grid-template-columns: 310px minmax(0, 1fr);
         gap: 14px;
@@ -2641,24 +2606,6 @@ footer > button:first-of-type {
     .work-filter input {
         width: 11px;
         height: 11px;
-    }
-    .data-mode {
-        margin-left: auto;
-        font-size: 7px;
-    }
-    .data-mode button {
-        padding: 4px 6px;
-    }
-    .demo-notice {
-        font-size: 8px;
-        line-height: 1.7;
-        margin-bottom: 13px;
-        padding: 8px 10px;
-        align-items: flex-start;
-    }
-    .demo-notice svg {
-        margin-top: 1px;
-        width: 13px;
     }
     .mobile-map-toggle {
         display: flex;
@@ -3469,12 +3416,6 @@ footer > button:first-of-type {
 .work-filter {
     color: #586a4b;
 }
-.data-mode {
-    font-size: 11px;
-}
-.data-mode button {
-    min-height: 36px;
-}
 .results-heading {
     height: auto;
     min-height: 44px;
@@ -3542,10 +3483,6 @@ footer > button:first-of-type {
 }
 .available-tag {
     color: #576f45;
-}
-.demo-notice {
-    font-size: 11px;
-    color: #67755c;
 }
 .map-heading h3 {
     font-size: 20px;
@@ -4149,18 +4086,6 @@ footer > span {
     .work-filter {
         font-size: 12px;
     }
-    .data-mode {
-        font-size: 10px;
-        margin-left: 0;
-    }
-    .data-mode button {
-        min-height: 38px;
-        padding: 6px 10px;
-    }
-    .demo-notice {
-        font-size: 11px;
-        line-height: 1.8;
-    }
     .mobile-map-toggle {
         margin: 7px 0 15px;
     }
@@ -4656,12 +4581,6 @@ footer > span {
     .filter-short {
         display: inline;
     }
-    .data-mode {
-        display: none;
-    }
-    .is-demo .data-mode {
-        display: flex;
-    }
     .switch-label {
         gap: 6px;
     }
@@ -4693,4 +4612,143 @@ footer > span {
     .map-key {
         bottom: 85px;
     }
+}
+
+/* Task-first discovery: examples, removable filters and a real local market summary. */
+.task-suggestions {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 12px 0 5px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+.task-suggestions > span {
+    color: #63715e;
+    font-size: 12px;
+    flex-shrink: 0;
+}
+.task-suggestions > button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+    min-height: 44px;
+    padding: 8px 13px;
+    border: 1px solid #dce4d4;
+    background: #f6f8f0;
+    border-radius: 11px;
+    color: #334f30;
+    font-size: 13px;
+    transition: background 160ms ease, border-color 160ms ease;
+}
+.task-suggestions > button:hover {
+    background: #e8efd9;
+    border-color: #a9bc91;
+}
+.active-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin: 0 0 14px;
+}
+.active-filter-bar > button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    max-width: 100%;
+    padding: 8px 12px;
+    background: #edf2e2;
+    border-radius: 9px;
+    font-size: 12px;
+    color: #36512e;
+    overflow-wrap: anywhere;
+    text-align: left;
+}
+.active-filter-bar > button:hover {
+    background: #dde8ca;
+}
+.active-filter-bar .clear-filters {
+    background: transparent;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.field-help {
+    display: block;
+    font-size: 12px;
+    font-weight: 400;
+    color: #62715e;
+    line-height: 1.6;
+    margin-top: 5px;
+}
+.price-explanation {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 13px;
+    background: #f5f6ee;
+    border-radius: 10px;
+    font-size: 13px;
+    color: #58684f;
+    line-height: 1.7;
+}
+.price-explanation svg { flex-shrink: 0; margin-top: 3px; }
+.neighborhood-card {
+    padding: 23px;
+    margin: 20px 0;
+    background: #f3f6ec;
+    border: 1px solid #d9e2cc;
+    border-radius: 18px;
+    color: #30412c;
+}
+.neighborhood-heading {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 18px;
+}
+.neighborhood-icon {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    flex-shrink: 0;
+    background: #e1ebce;
+    border-radius: 13px;
+}
+.neighborhood-heading > div { flex: 1; min-width: 0; }
+.neighborhood-heading h3 { margin: 0; font-size: 18px; font-weight: 600; }
+.neighborhood-heading p { margin: 5px 0 0; font-size: 12px; color: #5c6c51; overflow-wrap: anywhere; }
+.neighborhood-counts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    margin: 0;
+}
+.neighborhood-counts > div {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 7px;
+    padding: 0 0 16px;
+    border-bottom: 1px solid #d9e2cc;
+}
+.neighborhood-counts dt { font-size: 13px; line-height: 1.5; color: #57694d; }
+.neighborhood-counts dd { margin: 0; font-size: 38px; line-height: 1.15; font-weight: 550; font-variant-numeric: tabular-nums; }
+.neighborhood-note { margin: 14px 0; font-size: 12px; line-height: 1.7; color: #5c6c51; }
+.neighborhood-empty { margin: 12px 0; font-size: 13px; line-height: 1.7; }
+.neighborhood-card > button { width: 100%; justify-content: center; }
+.nearby-task-filter { display: inline-flex !important; align-items: center; gap: 9px; min-height: 44px; font-size: 13px; }
+.nearby-task-filter input { width: 18px; height: 18px; accent-color: #47673c; }
+@media (max-width: 700px) {
+    .task-suggestions { gap: 7px; padding: 6px 0 0; }
+    .task-suggestions > span { display: none; }
+    .task-suggestions > button { font-size: 12px; padding: 8px 10px; }
+    .task-suggestions > button > svg:last-child { display: none; }
+    .active-filter-bar { flex-wrap: nowrap; overflow-x: auto; margin-bottom: 8px; }
+    .active-filter-bar > button { flex-shrink: 0; max-width: 240px; }
+    .neighborhood-card { padding: 17px; margin: 14px 0; }
+    .neighborhood-counts { gap: 14px; }
+    .neighborhood-counts dd { font-size: 34px; }
+    .neighborhood-counts dt { font-size: 12px; }
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { groupProfilesByLocation } from "../lib/client/map-groups.ts";
-import { demoProfiles } from "../lib/client/demo.ts";
+import { demoProfiles } from "./fixtures/profiles.ts";
 import { dictionaries } from "../lib/client/i18n.ts";
 test("professionals sharing a rounded location remain individually selectable", () => {
     const [a, b, c] = demoProfiles(dictionaries.en);

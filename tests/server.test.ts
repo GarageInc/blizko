@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { handleApi } from "../lib/server/api.ts";
 import { createSession, handleOAuth, upsertIdentity } from "../lib/server/auth.ts";
+import { taskSuggestions } from "../lib/client/discovery-text.ts";
 
 // Execute the generated production migrations and production SQL, not a fake domain implementation.
 function fixture() {
@@ -472,5 +473,71 @@ test("a task becoming an invitation between the visibility read and bid insert c
         const response = await f.request(`tasks/${task.id}/bids`, "POST", { message: "Attempted stale public-task bid" }, pro.cookie);
         assert.equal(response.status, 404);
         assert.equal((f.sqlite.prepare("SELECT COUNT(*) AS count FROM bids WHERE task_id=?").get(task.id) as { count: number }).count, 0);
+    } finally { f.sqlite.close(); }
+});
+
+test("professional neighborhood counts real peers and visible open demand without catalog limits", async () => {
+    const f = fixture();
+    try {
+        assert.equal((await f.request("profile/neighborhood")).status, 401);
+        const customer = await f.identity("Neighborhood customer");
+        assert.deepEqual(await (await f.request("profile/neighborhood", "GET", undefined, customer.cookie)).json(), { neighborhood: null });
+        const own = await f.professional("Neighborhood owner");
+        const insertUser = f.sqlite.prepare("INSERT INTO users(id,name,created_at) VALUES(?,?,?)");
+        const insertProfile = f.sqlite.prepare("INSERT INTO profiles(id,category,bio,price_from,lat,lng,area,available,hidden) VALUES(?,?,'Fixture profile',100,?,?, 'Fixture area',0,?)");
+        function add(id: string, category = "plumbing", lat = 55.75, lng = 37.61, hidden = 0) {
+            insertUser.run(id, id, "2000-01-01");
+            insertProfile.run(id, category, lat, lng, hidden);
+        }
+        for (let i = 0; i < 205; i++) add(`peer-${i}`);
+        add("different-trade", "electrical");
+        add("hidden-peer", "plumbing", 55.75, 37.61, 1);
+        add("far-peer", "plumbing", 52.52, 13.4);
+        add("box-corner", "plumbing", 55.99, 38.04);
+        await f.task(customer.cookie, "public");
+        await f.task(own.cookie, "own request");
+        const hidden = await f.task(customer.cookie, "hidden");
+        const closed = await f.task(customer.cookie, "closed");
+        const far = await f.task(customer.cookie, "far");
+        const otherInvitation = await f.task(customer.cookie, "other invitation");
+        const myInvitation = await f.task(customer.cookie, "my invitation");
+        const otherTrade = await f.task(customer.cookie, "other trade");
+        f.sqlite.prepare("UPDATE tasks SET hidden=1 WHERE id=?").run(hidden.id);
+        f.sqlite.prepare("UPDATE tasks SET status='cancelled' WHERE id=?").run(closed.id);
+        f.sqlite.prepare("UPDATE tasks SET lat=52.52,lng=13.4 WHERE id=?").run(far.id);
+        f.sqlite.prepare("UPDATE tasks SET invited_pro_id='peer-0' WHERE id=?").run(otherInvitation.id);
+        f.sqlite.prepare("UPDATE tasks SET invited_pro_id=? WHERE id=?").run(own.user.id, myInvitation.id);
+        f.sqlite.prepare("UPDATE tasks SET category='electrical' WHERE id=?").run(otherTrade.id);
+        const response = await f.request("profile/neighborhood?lat=52.52&lng=13.4&category=electrical", "GET", undefined, own.cookie);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { neighborhood: { nearbyPros: 205, openTasks: 2, radiusKm: 30, category: "plumbing" } });
+        assert.equal((await f.request("tasks?nearby=true")).status, 401);
+        const feed = await (await f.request("tasks?nearby=true&category=plumbing", "GET", undefined, own.cookie)).json() as { tasks: { id: string }[] };
+        assert.equal(feed.tasks.length, 2);
+        assert.equal(feed.tasks.some((t) => t.id === far.id || t.id === hidden.id || t.id === otherInvitation.id), false);
+        // The count follows the owner's saved work area, never a caller-supplied location.
+        f.sqlite.prepare("UPDATE profiles SET lat=52.52,lng=13.4 WHERE id=?").run(own.user.id);
+        const moved = await (await f.request("profile/neighborhood", "GET", undefined, own.cookie)).json() as { neighborhood: { nearbyPros: number; openTasks: number } };
+        assert.equal(moved.neighborhood.nearbyPros, 1);
+        assert.equal(moved.neighborhood.openTasks, 1);
+    } finally { f.sqlite.close(); }
+});
+
+test("every suggested task finds its real service category in guest search in all languages", async () => {
+    const f = fixture();
+    try {
+        for (const category of ["plumbing", "electrical", "handyman"]) {
+            const pro = await f.professional(`Suggestion ${category}`);
+            f.sqlite.prepare("UPDATE profiles SET category=? WHERE id=?").run(category, pro.user.id);
+        }
+        for (const suggestions of Object.values(taskSuggestions)) {
+            for (const suggestion of suggestions) {
+                const result = await (await f.request(`profiles?q=${encodeURIComponent(suggestion.title)}`)).json() as { profiles: { category: string; anonymous: boolean; name: string }[] };
+                assert.equal(result.profiles.length, 1, suggestion.title);
+                assert.equal(result.profiles[0].category, suggestion.category);
+                assert.equal(result.profiles[0].anonymous, true);
+                assert.equal(result.profiles[0].name, "");
+            }
+        }
     } finally { f.sqlite.close(); }
 });

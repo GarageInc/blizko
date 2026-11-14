@@ -1,4 +1,5 @@
-import type { Bid, Message, Profile, Review, Task, User } from "./contracts.ts";
+import { matchingServiceCategories } from "../services.ts";
+import type { Bid, Message, Neighborhood, Profile, Review, Task, User } from "./contracts.ts";
 import { ApiError, approximateLocation, assertSameOrigin, categoryField, cookie, database, hash, isLocalDevelopment, json, numberField, readBody, readCookie, textField } from "./core.ts";
 import { createSession, currentUser, providers, upsertIdentity } from "./auth.ts";
 
@@ -10,15 +11,8 @@ const profilePublicColumns = `p.id,p.category,p.price_from AS priceFrom,p.lat,p.
     COALESCE((SELECT promoted FROM entitlements WHERE user_id=p.id AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')),0) AS promoted`;
 const profileColumns = `${profilePublicColumns},p.id AS userId,u.name,p.bio,p.area,u.avatar_url AS avatarUrl`;
 const anonymousProfileColumns = `${profilePublicColumns},'' AS userId,'' AS name,'' AS bio,'' AS area,NULL AS avatarUrl`;
-const serviceAliases = {
-    plumbing: ["plumbing", "plumber", "сантехника", "сантехник", "кран", "труба", "трубы", "водопровод", "sanitär", "sanitaer", "installateur", "wasser"],
-    electrical: ["electrical", "electrician", "electric", "электрика", "электрик", "розетка", "проводка", "elektriker", "elektrik", "strom"],
-    handyman: ["handyman", "repair", "мелкий ремонт", "ремонт", "мастер на час", "сборка мебели", "handwerker", "reparatur", "möbel", "moebel"],
-} as const;
-function matchingServiceCategories(query: string): string[] {
-    const normalized = query.toLocaleLowerCase().trim();
-    return Object.entries(serviceAliases).filter(([, aliases]) => aliases.some(alias => alias.includes(normalized) || normalized.includes(alias))).map(([category]) => category);
-}
+// Both locations are already approximate. Clamp protects acos from floating-point drift.
+const neighborhoodDistance = (alias: "p" | "t") => `6371*acos(min(1,max(-1,sin(radians(own.lat))*sin(radians(${alias}.lat))+cos(radians(own.lat))*cos(radians(${alias}.lat))*cos(radians(${alias}.lng-own.lng)))))`;
 function requireUser(user: User | null): User { if (!user) throw new ApiError("AUTH_REQUIRED", 401); return user; }
 function profileResult(profile: Profile, anonymous = false): Profile {
     return { ...profile, available: Boolean(profile.available), promoted: Boolean(profile.promoted), rating: Math.round(profile.rating * 10) / 10, anonymous,
@@ -119,6 +113,14 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         const profile = await db.prepare(`SELECT ${profileColumns},p.hidden FROM profiles p JOIN users u ON u.id=p.id WHERE p.id=?`).bind(actor.id).first<Profile>();
         return json({ profile: profile ? profileResult(profile) : null });
     }
+    if (path === "profile/neighborhood" && method === "GET") {
+        const actor = requireUser(user);
+        const neighborhood = await db.prepare(`SELECT own.category,30 AS radiusKm,
+            (SELECT COUNT(*) FROM profiles p WHERE p.id<>own.id AND p.hidden=0 AND p.category=own.category AND ${neighborhoodDistance("p")}<=30) AS nearbyPros,
+            (SELECT COUNT(*) FROM tasks t WHERE t.hidden=0 AND t.status='open' AND t.category=own.category AND t.customer_id<>own.id AND (t.invited_pro_id IS NULL OR t.invited_pro_id=own.id) AND ${neighborhoodDistance("t")}<=30) AS openTasks
+            FROM profiles own WHERE own.id=?`).bind(actor.id).first<Neighborhood>();
+        return json({ neighborhood });
+    }
     if (path === "profile" && method === "PATCH") {
         const actor = requireUser(user); const input = await readBody(request);
         const name = textField(input.name, 100); const category = categoryField(input.category); const bio = textField(input.bio, 2000, 10);
@@ -137,6 +139,14 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         if (url.searchParams.get("mine") === "true") { const actor = requireUser(user); where.push("(t.customer_id=? OR t.pro_id=? OR t.invited_pro_id=? OR EXISTS(SELECT 1 FROM bids WHERE task_id=t.id AND pro_id=?))"); values.push(actor.id, actor.id, actor.id, actor.id); }
         else where.push("t.status='open'");
         if (url.searchParams.get("category")) { where.push("t.category=?"); values.push(categoryField(url.searchParams.get("category"))); }
+        if (url.searchParams.get("nearby") === "true") {
+            const actor = requireUser(user);
+            where.push(`EXISTS(SELECT 1 FROM profiles own WHERE own.id=? AND ${neighborhoodDistance("t")}<=30)`);
+            values.push(actor.id);
+            if (url.searchParams.get("mine") !== "true") {
+                where.push("t.customer_id<>?"); values.push(actor.id);
+            }
+        }
         const result = await db.prepare(`SELECT ${taskColumns} FROM tasks t WHERE ${where.join(" AND ")} ORDER BY t.created_at DESC LIMIT 100`).bind(...values).all<Task>();
         return json({ tasks: result.results });
     }

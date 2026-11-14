@@ -24,11 +24,11 @@ import {
 } from "../lib/client/i18n";
 import {
     defaultCenter,
-    demoProfiles,
-    demoReviews,
     distanceKm,
-} from "../lib/client/demo";
+} from "../lib/client/geography";
 import Icon from "./Icon";
+import NeighborhoodInsights from "./NeighborhoodInsights";
+import { discoveryWords, taskSuggestions } from "../lib/client/discovery-text";
 import { useAppRoute } from "../lib/client/use-app-route";
 import { parseRoute, routeUrl, type Dialog } from "../lib/client/navigation";
 import { uxWords, serviceMatches } from "../lib/client/ux-text";
@@ -86,6 +86,7 @@ export default function Marketplace() {
     const [lang, setLang] = useState<Lang>("ru");
     const t = dictionaries[lang];
     const u = uxWords[lang];
+    const d = discoveryWords[lang];
     const { route, navigate, dismiss } = useAppRoute();
     const routeRef = useRef(route);
     routeRef.current = route;
@@ -107,7 +108,6 @@ export default function Marketplace() {
         navigate({ dialog, pro: null, task: null });
 
     const [profiles, setProfiles] = useState<Profile[]>([]);
-    const [demo, setDemo] = useState(false);
     const [identityReady, setIdentityReady] = useState(false);
     const [returnTask, setReturnTask] = useState<string | null>(null);
     const [ownProfile, setOwnProfile] = useState<Profile | null>(null);
@@ -244,7 +244,7 @@ export default function Marketplace() {
             if (category !== "all") params.set("category", category);
             if (onlyAvailable) params.set("available", "true");
             if (onlyVerified) params.set("verified", "true");
-            const r = await api<{ profiles: Profile[] }>(`/profiles?${params}`);
+            const r = await api<{ profiles: Profile[]; }>(`/profiles?${params}`);
             if (current()) setProfiles(r.profiles);
         } catch (e) {
             if (current()) setLoadError((e as Error).message);
@@ -272,7 +272,7 @@ export default function Marketplace() {
         setProfileDirty(false);
         let stale = false;
         if (me.user)
-            void api<{ profile: Profile | null }>("/profile")
+            void api<{ profile: Profile | null; }>("/profile")
                 .then((r) => {
                     if (!stale) {
                         setOwnProfile(r.profile);
@@ -325,7 +325,7 @@ export default function Marketplace() {
         setFormError("");
     }, [modal]);
     const shown = useMemo(() => {
-        const source = (demo ? demoProfiles(t) : profiles).map((p) =>
+        const source = profiles.map((p) =>
             visibleProfile(p, Boolean(me.user), lang),
         );
         const q = search.toLocaleLowerCase(lang);
@@ -353,7 +353,6 @@ export default function Marketplace() {
                     : (a.distanceKm || 0) - (b.distanceKm || 0),
             );
     }, [
-        demo,
         profiles,
         t,
         lang,
@@ -365,7 +364,7 @@ export default function Marketplace() {
         me.user,
         sort,
     ]);
-    const allProfiles = (demo ? demoProfiles(t) : profiles).map((p) =>
+    const allProfiles = profiles.map((p) =>
         visibleProfile(p, Boolean(me.user), lang),
     );
     const selectedProfile =
@@ -376,15 +375,14 @@ export default function Marketplace() {
         setReviews([]);
         setWorks([]);
         setDetailProfile(null);
-        setDetailLoading(Boolean(selected && !demo));
-        if (!selected || demo) {
-            if (demo && me.user) setReviews(demoReviews(t));
+        setDetailLoading(Boolean(selected));
+        if (!selected) {
             setDetailLoading(false);
             return;
         }
         if (!me.user) {
             let stale = false;
-            api<{ profiles: Profile[] }>(
+            api<{ profiles: Profile[]; }>(
                 `/profiles?profileId=${encodeURIComponent(selected)}`,
             )
                 .then((r) => {
@@ -401,7 +399,7 @@ export default function Marketplace() {
             };
         }
         let stale = false;
-        api<{ profile: Profile; reviews: Review[]; works: WorkPoint[] }>(
+        api<{ profile: Profile; reviews: Review[]; works: WorkPoint[]; }>(
             `/profiles/${encodeURIComponent(selected)}`,
         )
             .then((r) => {
@@ -421,7 +419,7 @@ export default function Marketplace() {
         return () => {
             stale = true;
         };
-    }, [selected, demo, t, notify, profiles, me.user?.id]);
+    }, [selected, t, notify, profiles, me.user?.id]);
     function switchLanguage(next: Lang) {
         setLang(next);
         try {
@@ -562,7 +560,7 @@ export default function Marketplace() {
                           lng: selectedArea[1],
                           invitedProId,
                       };
-            const result = await api<{ task?: { id: string } }>(path, {
+            const result = await api<{ task?: { id: string; }; }>(path, {
                 method,
                 body: JSON.stringify(body),
             });
@@ -573,7 +571,7 @@ export default function Marketplace() {
             void loadProfiles();
             if (path === "/profile") {
                 setProfileDraft({});
-                void api<{ profile: Profile | null }>("/profile")
+                void api<{ profile: Profile | null; }>("/profile")
                     .then((own) => {
                         if (actorRef.current === actorId) {
                             setOwnProfile(own.profile);
@@ -688,8 +686,11 @@ export default function Marketplace() {
     const userProfile =
         (ownProfileActor === me.user?.id ? ownProfile : null) ||
         profiles.find((p) => p.userId === me.user?.id);
+    const openNearbyJobs = () => {
+        if (userProfile) navigate({ tab: "tasks", category: userProfile.category, dialog: null, pro: null, task: null });
+    };
     return (
-        <div className={`app page-${tab} ${demo ? "is-demo" : ""}`}>
+        <div className={`app page-${tab}`}>
             <a className="skip-link" href="#main-content">
                 {u.skip}
             </a>
@@ -817,6 +818,9 @@ export default function Marketplace() {
                                     <Icon name="search" size={22} />
                                     <input
                                         aria-label={t.search}
+                                        name="service"
+                                        maxLength={100}
+                                        autoComplete="off"
                                         placeholder={t.search}
                                         value={query}
                                         onChange={(e) =>
@@ -871,6 +875,16 @@ export default function Marketplace() {
                                 </span>
                                 <Icon name="arrow" size={19} />
                             </button>
+                        </div>
+                        <div className="task-suggestions" aria-label={d.popular}>
+                            <span>{d.popular}</span>
+                            {taskSuggestions[lang].map((task) => (
+                                <button key={task.category} onClick={() => navigate({ q: task.title, category: task.category })}>
+                                    <Icon name={task.category} size={16} />
+                                    {task.title}
+                                    <Icon name="arrow" size={13} />
+                                </button>
+                            ))}
                         </div>
                         <div className="category-row">
                             <div className="category-pills">
@@ -987,27 +1001,17 @@ export default function Marketplace() {
                                     </span>
                                 </label>
                             </div>
-                            <div className="data-mode">
-                                <button
-                                    className={!demo ? "active" : ""}
-                                    onClick={() => {
-                                        setDemo(false);
-                                        setSelected(null);
-                                    }}
-                                >
-                                    {t.realSwitch}
-                                </button>
-                                <button
-                                    className={demo ? "active" : ""}
-                                    onClick={() => {
-                                        setDemo(true);
-                                        setSelected("demo-1");
-                                    }}
-                                >
-                                    {t.demo}
-                                </button>
+
                             </div>
+                        {(search || category !== "all" || onlyAvailable || onlyVerified) && (
+                            <div className="active-filter-bar" aria-label={d.activeFilters}>
+                                {search && <button aria-label={`${t.reset}: ${search}`} onClick={() => navigate({ q: "" })}>{search}<Icon name="close" size={14} /></button>}
+                                {category !== "all" && <button aria-label={`${t.reset}: ${t[category]}`} onClick={() => navigate({ category: "all" })}>{t[category]}<Icon name="close" size={14} /></button>}
+                                {onlyAvailable && <button aria-label={`${t.reset}: ${t.available}`} onClick={() => navigate({ available: false })}>{t.available}<Icon name="close" size={14} /></button>}
+                                {onlyVerified && <button aria-label={`${t.reset}: ${u.confirmedShort}`} onClick={() => navigate({ verified: false })}>{u.confirmedShort}<Icon name="close" size={14} /></button>}
+                                <button className="clear-filters" onClick={() => navigate({ q: "", category: "all", available: false, verified: false })}>{t.reset}</button>
                         </div>
+                        )}
                         {loadError && (
                             <div className="error-banner" role="alert">
                                 {errorText(loadError, t)}{" "}
@@ -1016,12 +1020,7 @@ export default function Marketplace() {
                                 </button>
                             </div>
                         )}
-                        {demo && (
-                            <div className="demo-notice">
-                                <Icon name="info" size={15} />
-                                <span>{t.demoNotice}</span>
-                            </div>
-                        )}
+
                         <div className="mobile-map-toggle">
                             <button
                                 className={
@@ -1216,7 +1215,7 @@ export default function Marketplace() {
                                                 <Icon name="map" size={32} />
                                             </div>
                                             <h3>{t.empty}</h3>
-                                            <p>{t.emptySub}</p>
+                                            <p>{d.emptyHelp}</p>
                                             <button
                                                 className="outline-button"
                                                 onClick={() => {
@@ -1229,20 +1228,16 @@ export default function Marketplace() {
                                             >
                                                 {t.reset}
                                             </button>
-                                            {!demo && (
                                                 <button
                                                     className="text-button"
-                                                    onClick={() =>
-                                                        setDemo(true)
-                                                    }
+                                                onClick={() => requireAuth("create", undefined, null)}
                                                 >
-                                                    {t.demoSwitch}
+                                                {t.create}
                                                     <Icon
                                                         name="arrow"
                                                         size={16}
                                                     />
                                                 </button>
-                                            )}
                                         </div>
                                     )}
                                 </div>
@@ -1261,7 +1256,7 @@ export default function Marketplace() {
                                         role="status"
                                     >
                                         <strong>{t.empty}</strong>
-                                        <p>{t.emptySub}</p>
+                                        <p>{d.emptyHelp}</p>
                                         {search ||
                                         category !== "all" ||
                                         onlyAvailable ||
@@ -1280,21 +1275,13 @@ export default function Marketplace() {
                                                 {t.reset}
                                             </button>
                                         ) : (
-                                            !demo && (
                                                 <button
                                                     className="text-button"
-                                                    onClick={() => {
-                                                        setDemo(true);
-                                                        setSelected(null);
-                                                    }}
+                                                onClick={() => requireAuth("create", undefined, null)}
                                                 >
-                                                    {t.demoSwitch}
-                                                    <Icon
-                                                        name="arrow"
-                                                        size={16}
-                                                    />
+                                                {t.create}
+                                                <Icon name="arrow" size={16} />
                                                 </button>
-                                            )
                                         )}
                                     </div>
                                 )}
@@ -1311,7 +1298,7 @@ export default function Marketplace() {
                                             ? works
                                             : []
                                     }
-                                    demo={demo}
+
                                 />
                                 <button
                                     className="locate-button"
@@ -1325,11 +1312,16 @@ export default function Marketplace() {
                         </div>
                     </>
                 ) : (
+                    <>
+                        {tab === "mine" && me.user?.role === "pro" && userProfile && <NeighborhoodInsights profile={userProfile} lang={lang} t={t} onJobs={openNearbyJobs} />}
                     <TaskBoard
                         t={t}
                         lang={lang}
                         user={me.user}
                         mine={tab === "mine"}
+                            category={category}
+                            onCategoryChange={setCategory}
+                            canSearchNearby={me.user?.role === "pro" && Boolean(userProfile)}
                         onAuth={() => requireAuth("login")}
                         notify={notify}
                         onQuota={() => {
@@ -1353,6 +1345,7 @@ export default function Marketplace() {
                         }}
                         onShare={(id) => void shareLink("task", id)}
                     />
+                    </>
                 )}
                 {tab === "pros" && (
                     <section className="bottom-strip">
@@ -1586,7 +1579,7 @@ export default function Marketplace() {
                     {modal === "create" && me.user && (
                         <>
                             <h2>{t.create}</h2>
-                            <p className="muted">{t.createSub}</p>
+                            <p className="muted">{d.describeHelp}</p>
                             {Object.keys(taskDraft).length > 0 && (
                                 <p className="draft-note">
                                     <Icon name="check" size={15} />
@@ -1636,7 +1629,7 @@ export default function Marketplace() {
                                         minLength={5}
                                         maxLength={120}
                                         placeholder={u.titleExample}
-                                        defaultValue={taskDraft.title}
+                                        defaultValue={taskDraft.title || search.slice(0, 120)}
                                         autoComplete="off"
                                     />
                                 </label>
@@ -1703,6 +1696,7 @@ export default function Marketplace() {
                                             inputMode="decimal"
                                             defaultValue={taskDraft.budget}
                                         />
+                                        <span className="field-help">{d.budgetHelp}</span>
                                     </label>
                                 </div>
                                 <div className="notice">
@@ -1726,6 +1720,7 @@ export default function Marketplace() {
                     )}
                     {modal === "pro" && me.user && (
                         <>
+                            {userProfile && <NeighborhoodInsights profile={userProfile} lang={lang} t={t} onJobs={openNearbyJobs} />}
                             <h2>{t.profileTitle}</h2>
                             <p className="muted">{t.profileSub}</p>
                             <form
@@ -1973,7 +1968,6 @@ export default function Marketplace() {
                         selectedProfile &&
                         !selectedProfile.anonymous && (
                             <div className="profile-detail">
-                                {!demo && (
                                     <button
                                         className="text-button share-profile"
                                         onClick={() =>
@@ -1986,14 +1980,11 @@ export default function Marketplace() {
                                         <Icon name="send" size={16} />
                                         {u.share}
                                     </button>
-                                )}
                                 <div className="profile-top">
                                     <Avatar profile={selectedProfile} />
                                     <div>
                                         <span className="badge">
-                                            {demo
-                                                ? t.demo
-                                                : selectedProfile.available
+                                            {selectedProfile.available
                                                   ? t.today
                                                   : t.busy}
                                         </span>
@@ -2026,12 +2017,7 @@ export default function Marketplace() {
                                         </div>
                                     </div>
                                 </div>
-                                {demo && (
-                                    <div className="demo-notice">
-                                        <Icon name="info" size={16} />
-                                        {t.readOnlyDemo}
-                                    </div>
-                                )}
+
                                 <div className="profile-stats">
                                     <div>
                                         <strong>
@@ -2059,22 +2045,13 @@ export default function Marketplace() {
                                     </div>
                                 </div>
                                 <h3>{t.about}</h3>
+                                <p className="price-explanation"><Icon name="info" size={17} />{d.priceHelp}</p>
                                 <p className="bio-copy">
                                     {selectedProfile.bio}
                                 </p>
                                 <h3>{t.works}</h3>
                                 <ul className="public-work-list">
-                                    {demo ? (
-                                        <li>
-                                            <Icon name="pin" size={18} />
-                                            <div>
-                                                <strong>{t.exampleWork}</strong>
-                                                <span>
-                                                    {t.demo} · {t.sampleArea}
-                                                </span>
-                                            </div>
-                                        </li>
-                                    ) : works.length ? (
+                                    {works.length ? (
                                         works.map((work) => (
                                             <li key={work.id}>
                                                 <Icon name="pin" size={18} />
@@ -2157,18 +2134,16 @@ export default function Marketplace() {
                                 <button
                                     className="primary-button full"
                                     onClick={() => {
-                                        if (demo) notify(t.demoAction);
                                         requireAuth(
                                             "create",
                                             selectedProfile.category,
-                                            demo ? null : selectedProfile.id,
+                                            selectedProfile.id,
                                         );
                                     }}
                                 >
-                                    {demo ? t.create : u.invite}
+                                    {u.invite}
                                     <Icon name="arrow" />
                                 </button>
-                                {!demo && (
                                     <button
                                         className="text-button report-button"
                                         onClick={() => requireAuth("report")}
@@ -2176,7 +2151,6 @@ export default function Marketplace() {
                                         <Icon name="flag" size={14} />
                                         {t.report}
                                     </button>
-                                )}
                             </div>
                         )}
                     {modal === "how" && (
@@ -2297,7 +2271,7 @@ export default function Marketplace() {
         </div>
     );
 }
-function Avatar({ profile }: { profile: Profile }) {
+function Avatar({ profile }: { profile: Profile; }) {
     if (profile.anonymous)
         return (
             <span className="avatar anonymous-avatar" aria-hidden="true">

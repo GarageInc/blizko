@@ -15,8 +15,9 @@ Mutation bodies are JSON objects, including `{}` for actions without fields. Sam
 | GET `/api/profiles` | `profileId`, `category`, `q`, `available=true`, `verified=true`, `lat`, `lng`, `radiusKm`, `sort=distance\|rating` | `{profiles}`; anonymous guest projection, at most 200 after filters/ranking |
 | GET `/api/profiles/:id` | authenticated | `{profile,reviews,works}`; guests receive 401 |
 | GET `/api/profile` | authenticated owner | `{profile}`; own profile or null, including hidden profiles independently of search limits |
+| GET `/api/profile/neighborhood` | authenticated owner; saved location/category | `{neighborhood:{nearbyPros,openTasks,radiusKm:30,category}\|null}` |
 | PATCH `/api/profile` | `{name,category,bio,priceFrom,lat,lng,area,available}` | `{id,user}`; creates/updates own profile, role becomes pro |
-| GET `/api/tasks` | `category`, `mine=true` | `{tasks}`; at most 100; default public open tasks plus permitted invitations; mine includes authored, assigned, invited and bid-on tasks |
+| GET `/api/tasks` | `category`, `mine=true`, `nearby=true` | `{tasks}`; at most 100; default public open tasks plus permitted invitations; mine includes authored, assigned, invited and bid-on tasks |
 | POST `/api/tasks` | `{title,description,category,lat,lng,area,budget?,invitedProId?}` | `{task}`, 201 |
 | GET `/api/tasks/:id` | — | `{task,bids,messages,review,checkin}` |
 | POST `/api/tasks/:id/bids` | `{message,price?}` | `{id,bidsToday,dailyBidLimit}`; 201 or 200 for existing bid |
@@ -67,6 +68,12 @@ A review INSERT selects from the completed task owned by the author and its assi
 Only the customer sees every bid; each professional sees their own bid. Messages and private checkins are returned only to the customer and selected professional. Conversations return the newest 300 messages in chronological order; older-message pagination is not yet exposed. All stored locations are rounded to 0.01 degree. Exact addresses and raw GPS coordinates are not collected or persisted. A checkin requires explicit professional consent. Public works additionally require customer location-sharing consent on confirmation; default is private. Public work `taskTitle` is the category ID, not customer free text. A public work has `hasCheckin:true` and `customerConfirmed:true`; neither means independent verification or live location. No actual checkin/photo proof is fabricated.
 
 Task creation and reports are capped at 20/user/UTC day. Messaging is capped at 60/user/minute. Profile moderation persists across profile edits. Access to admin endpoints is based on internal IDs in `ADMIN_USER_IDS`.
+
+## Professional work area
+
+`GET /api/profile/neighborhood` uses the authenticated owner's saved location and category. No profile returns `neighborhood:null`; guests receive 401. The exact spherical 30 km circle counts visible colleagues of the same category, excluding the owner, independently of the 200-profile catalog cap. Availability is not required. Open demand includes visible open tasks of that category, excludes the professional's own requests, and includes invitations only when addressed to that professional. No private names or task titles are returned. Counts describe inventory, not activity or a promise of orders.
+
+`GET /api/tasks?nearby=true` requires authentication and filters to the same circle before the 100-task feed cap. Category, status, invitation and ownership rules still apply. Without a saved work point, the list is empty. The professional's feed enables this filter by default after their own profile loads; it can be switched off. My tasks remain visible regardless of distance. Browsing another map area never changes the professional's saved work point.
 
 ## Schema and migrations
 

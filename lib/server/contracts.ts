@@ -7,3 +7,4 @@ export interface Bid { id: string; proId: string; proName: string; price: number
 export interface Message { id: string; senderId: string; senderName: string; body: string; createdAt: string }
 export interface Review { id: string; authorName: string; rating: number; comment: string; createdAt: string; taskTitle: string }
 export interface AuthProvider { id: "yandex" | "vk" | "google" | "x"; name: string; available: boolean; url: string }
+export interface Neighborhood { nearbyPros: number; openTasks: number; radiusKm: number; category: Category }

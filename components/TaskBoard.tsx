@@ -1,9 +1,10 @@
 "use client";
 import { useCallback, useEffect, useState, useRef } from "react";
-import type { Bid, Message, Review, Task, User } from "../lib/server/contracts";
+import type { Bid, Category, Message, Review, Task, User } from "../lib/server/contracts";
 import { api } from "../lib/client/api";
 import { errorText, type Text, type Lang } from "../lib/client/i18n";
 import Icon from "./Icon";
+import { discoveryWords } from "../lib/client/discovery-text";
 import { uxWords } from "../lib/client/ux-text";
 import { taskGuidance } from "../lib/client/task-guidance";
 import { createRequestGate } from "../lib/client/request-gate";
@@ -27,6 +28,9 @@ export default function TaskBoard({
     lang,
     user,
     mine,
+    category: taskCategory,
+    onCategoryChange: setTaskCategory,
+    canSearchNearby,
     onAuth,
     notify,
     onQuota,
@@ -42,6 +46,9 @@ export default function TaskBoard({
     lang: Lang;
     user: User | null;
     mine: boolean;
+    category: Category | "all";
+    onCategoryChange: (category: string) => void;
+    canSearchNearby: boolean;
     onAuth: () => void;
     notify: (s: string) => void;
     onQuota: () => void;
@@ -54,7 +61,9 @@ export default function TaskBoard({
     drafts: TaskDrafts;
 }) {
     const u = uxWords[lang];
-    const [taskCategory, setTaskCategory] = useState("all");
+    const d = discoveryWords[lang];
+    const [onlyNearby, setOnlyNearby] = useState(true);
+    const nearby = !mine && canSearchNearby && onlyNearby;
     const [statusFilter, setStatusFilter] = useState("active");
     const [tasks, setTasks] = useState<Task[]>([]);
     const [loading, setLoading] = useState(true);
@@ -78,7 +87,7 @@ export default function TaskBoard({
     selectedRef.current = selectedId;
     const detailGate = useRef(createRequestGate());
     const feedGate = useRef(createRequestGate());
-    const feedKey = `${mine}:${user?.id ?? ""}:${taskCategory}`;
+    const feedKey = `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}`;
     const feedRef = useRef(feedKey);
     feedRef.current = feedKey;
     const [, refreshDraft] = useState(0);
@@ -106,12 +115,12 @@ export default function TaskBoard({
             return;
         }
         const current = feedGate.current.begin();
-        const requestedKey = `${mine}:${user?.id ?? ""}:${taskCategory}`;
+        const requestedKey = `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}`;
         setLoading(true);
         setFailure("");
         try {
             const r = await api<{ tasks: Task[] }>(
-                `/tasks?${new URLSearchParams({ ...(mine ? { mine: "true" } : {}), ...(taskCategory !== "all" ? { category: taskCategory } : {}) })}`,
+                `/tasks?${new URLSearchParams({ ...(mine ? { mine: "true" } : {}), ...(nearby ? { nearby: "true" } : {}), ...(taskCategory !== "all" ? { category: taskCategory } : {}) })}`,
             );
             if (current() && feedRef.current === requestedKey) {
                 setTasks(r.tasks);
@@ -124,7 +133,7 @@ export default function TaskBoard({
             if (current() && feedRef.current === requestedKey)
                 setLoading(false);
         }
-    }, [mine, user, t, taskCategory]);
+    }, [mine, user, t, taskCategory, nearby]);
     useEffect(() => {
         void load();
     }, [load, refreshKey]);
@@ -177,16 +186,16 @@ export default function TaskBoard({
             if (selectedId) void loadDetail(selectedId);
             else {
                 void api<{ tasks: Task[] }>(
-                    `/tasks?${new URLSearchParams({ ...(mine ? { mine: "true" } : {}), ...(taskCategory !== "all" ? { category: taskCategory } : {}) })}`,
+                    `/tasks?${new URLSearchParams({ ...(mine ? { mine: "true" } : {}), ...(nearby ? { nearby: "true" } : {}), ...(taskCategory !== "all" ? { category: taskCategory } : {}) })}`,
                 )
                     .then((r) => {
                         if (
                             feedRef.current ===
-                            `${mine}:${user?.id ?? ""}:${taskCategory}`
+                            `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}`
                         ) {
                             setTasks(r.tasks);
                             setLoadedFeedKey(
-                                `${mine}:${user?.id ?? ""}:${taskCategory}`,
+                                `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}`,
                             );
                         }
                     })
@@ -194,7 +203,7 @@ export default function TaskBoard({
             }
         }, 30000);
         return () => clearInterval(timer);
-    }, [selectedId, mine, user?.id, taskCategory, loadDetail, busy]);
+    }, [selectedId, mine, user?.id, taskCategory, nearby, loadDetail, busy]);
     const visibleTasks = (loadedFeedKey === feedKey ? tasks : []).filter(
         (task) =>
             !mine ||
@@ -334,6 +343,12 @@ export default function TaskBoard({
                                 </option>
                             ))}
                         </select>
+                    </label>
+                )}
+                {!mine && canSearchNearby && (
+                    <label className="nearby-task-filter">
+                        <input type="checkbox" checked={onlyNearby} onChange={(e) => setOnlyNearby(e.target.checked)} />
+                        {d.localJobs}
                     </label>
                 )}
                 <span className="small muted">{u.refreshHint}</span>
