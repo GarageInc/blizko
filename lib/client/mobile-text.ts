@@ -1,0 +1,43 @@
+const ru = {
+    title: "Близко на вашем телефоне",
+    subtitle: "Добавьте на главный экран и открывайте одним касанием.",
+    action: "На главный экран",
+    install: "Установить",
+    installing: "Открываем установку…",
+    helpTitle: "Добавить Близко",
+    ios: "В Safari откройте меню «Поделиться» и выберите «На экран Домой». Если есть переключатель «Открывать как веб-приложение», включите его и нажмите «Добавить».",
+    browser: "Откройте меню браузера и выберите «Установить приложение» или «Добавить на главный экран». Если такого пункта нет, откройте эту страницу в Safari на iPhone или Chrome на Android.",
+    note: "Это мобильное веб-приложение. Для поиска мастеров и отправки заданий нужен интернет.",
+    accepted: "Запрос на установку отправлен браузеру.",
+    failed: "Браузер не открыл установку. Попробуйте добавить приложение через его меню.",
+    close: "Понятно",
+};
+const en: typeof ru = {
+    title: "Blizko on your phone",
+    subtitle: "Add it to your home screen and open it with one tap.",
+    action: "Add to home screen",
+    install: "Install",
+    installing: "Opening installation…",
+    helpTitle: "Add Blizko",
+    ios: "In Safari, open Share and select Add to Home Screen. If Open as Web App is shown, enable it, then tap Add.",
+    browser: "Open your browser menu and choose Install app or Add to home screen. If neither is available, open this page in Safari on iPhone or Chrome on Android.",
+    note: "This is a mobile web app. Finding professionals and sending tasks require an internet connection.",
+    accepted: "Installation was requested from your browser.",
+    failed: "Your browser could not open installation. Try adding the app from its menu.",
+    close: "Got it",
+};
+const de: typeof ru = {
+    title: "Blizko auf Ihrem Smartphone",
+    subtitle: "Zum Startbildschirm hinzufügen und mit einem Tippen öffnen.",
+    action: "Zum Startbildschirm",
+    install: "Installieren",
+    installing: "Installation wird geöffnet…",
+    helpTitle: "Blizko hinzufügen",
+    ios: "In Safari auf Teilen und dann auf Zum Home-Bildschirm tippen. Falls Als Web-App öffnen angezeigt wird, aktivieren und auf Hinzufügen tippen.",
+    browser: "Im Browsermenü App installieren oder Zum Startbildschirm hinzufügen wählen. Fehlt beides, diese Seite in Safari auf dem iPhone oder Chrome auf Android öffnen.",
+    note: "Dies ist eine mobile Web-App. Die Suche nach Profis und das Senden von Aufträgen benötigen Internet.",
+    accepted: "Die Installation wurde beim Browser angefragt.",
+    failed: "Der Browser konnte die Installation nicht öffnen. Versuchen Sie es über das Browsermenü.",
+    close: "Verstanden",
+};
+export const mobileWords = { ru, en, de };

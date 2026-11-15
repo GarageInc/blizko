@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import PwaSetup from "../components/PwaSetup";
 
@@ -9,6 +9,14 @@ export const metadata: Metadata = {
     icons: { icon: "/favicon.svg", apple: "/icons/apple-touch-icon.png" },
     manifest: "/manifest.webmanifest",
     appleWebApp: { capable: true, statusBarStyle: "default", title: "Близко" },
+};
+export const viewport: Viewport = {
+    width: "device-width",
+    initialScale: 1,
+    viewportFit: "cover",
+    interactiveWidget: "resizes-content",
+    themeColor: "#ffffff",
+    colorScheme: "light",
 };
 
 export default function RootLayout({

@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { createPortal } from "react-dom";
+import { visibleViewport } from "../lib/client/mobile-viewport";
+import "./mobile-support.css";
 export default function Modal({
     title,
     closeLabel,
@@ -27,18 +29,35 @@ export default function Modal({
     };
 }) {
     const ref = useRef<HTMLDivElement>(null);
+    const overlayRef = useRef<HTMLDivElement>(null);
     const [confirmDiscard, setConfirmDiscard] = useState(false);
+    const editingFocus = useRef<HTMLElement | null>(null);
+    const wasDiscarding = useRef(false);
     const requestClose = () => {
         if (confirmDiscard) setConfirmDiscard(false);
-        else if (hasUnsavedChanges && discardText) setConfirmDiscard(true);
+        else if (hasUnsavedChanges && discardText) {
+            editingFocus.current = document.activeElement as HTMLElement | null;
+            setConfirmDiscard(true);
+        }
         else onClose();
     };
     const closeRef = useRef(onClose);
     closeRef.current = requestClose;
     useEffect(() => {
         const previous = document.activeElement as HTMLElement | null;
-        const original = document.body.style.overflow;
+        const scroll = { left: window.scrollX, top: window.scrollY };
+        const original = {
+            overflow: document.body.style.overflow,
+            position: document.body.style.position,
+            top: document.body.style.top,
+            left: document.body.style.left,
+            width: document.body.style.width,
+        };
         document.body.style.overflow = "hidden";
+        document.body.style.position = "fixed";
+        document.body.style.top = `${-scroll.top}px`;
+        document.body.style.left = `${-scroll.left}px`;
+        document.body.style.width = "100%";
         ref.current?.focus();
         const onKey = (event: KeyboardEvent) => {
             if (event.key === "Escape") closeRef.current();
@@ -47,7 +66,7 @@ export default function Modal({
                 ref.current?.querySelectorAll<HTMLElement>(
                     'button:not(:disabled), a[href], input:not(:disabled), select, textarea, [tabindex="0"]',
                 ) || [],
-            ).filter((el) => !el.closest("[inert]"));
+            ).filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert], [hidden], fieldset[disabled]") && el.getClientRects().length > 0);
             if (!nodes?.length) return;
             const first = nodes[0],
                 last = nodes[nodes.length - 1];
@@ -70,10 +89,39 @@ export default function Modal({
         if (app) app.inert = true;
         document.addEventListener("keydown", onKey);
         return () => {
-            document.body.style.overflow = original;
+            Object.assign(document.body.style, original);
             document.removeEventListener("keydown", onKey);
             if (app) app.inert = previousInert || false;
-            if (previous?.isConnected) previous.focus();
+            if (previous?.isConnected) previous.focus({ preventScroll: true });
+            window.scrollTo({ ...scroll, behavior: "instant" });
+        };
+    }, []);
+    useEffect(() => {
+        let frame = 0;
+        const update = () => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => {
+                const viewport = visibleViewport(window.visualViewport || undefined);
+                const overlay = overlayRef.current;
+                if (!overlay) return;
+                if (viewport) {
+                    overlay.style.setProperty("--modal-viewport-height", `${viewport.height}px`);
+                    overlay.style.setProperty("--modal-viewport-top", `${viewport.top}px`);
+                } else {
+                    overlay.style.removeProperty("--modal-viewport-height");
+                    overlay.style.removeProperty("--modal-viewport-top");
+                }
+            });
+        };
+        update();
+        window.visualViewport?.addEventListener("resize", update);
+        window.visualViewport?.addEventListener("scroll", update);
+        window.addEventListener("resize", update);
+        return () => {
+            cancelAnimationFrame(frame);
+            window.visualViewport?.removeEventListener("resize", update);
+            window.visualViewport?.removeEventListener("scroll", update);
+            window.removeEventListener("resize", update);
         };
     }, []);
     useEffect(() => {
@@ -81,11 +129,18 @@ export default function Modal({
             ref.current
                 ?.querySelector<HTMLElement>(".discard-panel button")
                 ?.focus();
+        else if (wasDiscarding.current) {
+            const target = editingFocus.current;
+            if (target?.isConnected && ref.current?.contains(target)) target.focus({ preventScroll: true });
+            else ref.current?.focus({ preventScroll: true });
+        }
+        wasDiscarding.current = confirmDiscard;
     }, [confirmDiscard]);
     if (typeof document === "undefined") return null;
     return createPortal(
         <div
-            className="modal-overlay"
+            className="modal-overlay mobile-modal-viewport"
+            ref={overlayRef}
             onMouseDown={(e) => {
                 if (e.target === e.currentTarget) requestClose();
             }}
