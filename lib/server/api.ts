@@ -1,7 +1,7 @@
 import { matchingServiceCategories } from "../services.ts";
-import type { Bid, Message, Neighborhood, Profile, Review, Task, User } from "./contracts.ts";
+import type { AdminAccount, Bid, Message, Neighborhood, Profile, Review, Task, User } from "./contracts.ts";
 import { ApiError, approximateLocation, assertSameOrigin, categoryField, cookie, database, hash, isLocalDevelopment, json, numberField, readBody, readCookie, textField } from "./core.ts";
-import { createSession, currentUser, providers, upsertIdentity } from "./auth.ts";
+import { createSession, currentUser, isAdminSession, providers, upsertIdentity } from "./auth.ts";
 
 const taskColumns = "t.id,t.customer_id AS customerId,t.pro_id AS proId,t.invited_pro_id AS invitedProId,t.title,t.description,t.category,t.lat,t.lng,t.area,t.budget,t.status,t.created_at AS createdAt";
 const profilePublicColumns = `p.id,p.category,p.price_from AS priceFrom,p.lat,p.lng,p.available,
@@ -11,6 +11,15 @@ const profilePublicColumns = `p.id,p.category,p.price_from AS priceFrom,p.lat,p.
     COALESCE((SELECT promoted FROM entitlements WHERE user_id=p.id AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')),0) AS promoted`;
 const profileColumns = `${profilePublicColumns},p.id AS userId,u.name,p.bio,p.area,u.avatar_url AS avatarUrl`;
 const anonymousProfileColumns = `${profilePublicColumns},'' AS userId,'' AS name,'' AS bio,'' AS area,NULL AS avatarUrl`;
+const adminAccountColumns = `u.id,u.name,u.role,u.avatar_url AS avatarUrl,u.created_at AS createdAt,
+    COALESCE((SELECT group_concat(provider,',') FROM oauth_accounts WHERE user_id=u.id),'') AS providerList,
+    (SELECT email FROM oauth_accounts WHERE user_id=u.id AND provider='google' AND email_verified=1 LIMIT 1) AS googleEmail,
+    EXISTS(SELECT 1 FROM profiles WHERE id=u.id) AS hasProfile,
+    COALESCE((SELECT hidden FROM profiles WHERE id=u.id),0) AS profileHidden`;
+function adminAccount(row: Omit<AdminAccount, "providers"> & { providerList: string }): AdminAccount {
+    const { providerList, ...account } = row;
+    return { ...account, providers: providerList ? providerList.split(",") : [], hasProfile: Boolean(row.hasProfile), profileHidden: Boolean(row.profileHidden) };
+}
 // Both locations are already approximate. Clamp protects acos from floating-point drift.
 const neighborhoodDistance = (alias: "p" | "t") => `6371*acos(min(1,max(-1,sin(radians(own.lat))*sin(radians(${alias}.lat))+cos(radians(own.lat))*cos(radians(${alias}.lat))*cos(radians(${alias}.lng-own.lng)))))`;
 function requireUser(user: User | null): User { if (!user) throw new ApiError("AUTH_REQUIRED", 401); return user; }
@@ -53,7 +62,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         return json({ ok: true }, 200, { "Set-Cookie": cookie(request, "blizko_session", "", 0) });
     }
     const user = await currentUser(request, env, development);
-    if (path === "me" && method === "GET") return json({ user, ...(user ? await bidUsage(db, user.id) : { bidsToday: 0, dailyBidLimit: 10 }), isAdmin: Boolean(user && env.ADMIN_USER_IDS?.split(",").map(s => s.trim()).includes(user.id)), resetsAt: `${new Date(Date.now() + 86400_000).toISOString().slice(0, 10)}T00:00:00.000Z` });
+    if (path === "me" && method === "GET") return json({ user, ...(user ? await bidUsage(db, user.id) : { bidsToday: 0, dailyBidLimit: 10 }), isAdmin: await isAdminSession(request, env, user), resetsAt: `${new Date(Date.now() + 86400_000).toISOString().slice(0, 10)}T00:00:00.000Z` });
     if (path === "profiles" && method === "GET") {
         const where = ["p.hidden=0"]; const bindings: (string | number)[] = [];
         if (url.searchParams.get("profileId")) { where.push("p.id=?"); bindings.push(textField(url.searchParams.get("profileId"), 100)); }
@@ -286,7 +295,32 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     }
     if (path.startsWith("admin/")) {
         const actor = requireUser(user);
-        if (!env.ADMIN_USER_IDS?.split(",").map(s => s.trim()).includes(actor.id)) throw new ApiError("FORBIDDEN", 403);
+        if (!await isAdminSession(request, env, actor)) throw new ApiError("FORBIDDEN", 403);
+        if (path === "admin/users" && method === "GET") {
+            const page = url.searchParams.has("page") ? numberField(Number(textField(url.searchParams.get("page"), 10)), 1, 10000) : 1;
+            if (!Number.isInteger(page)) throw new ApiError("INVALID_INPUT");
+            const role = url.searchParams.get("role") || "all";
+            if (!["all", "customer", "pro"].includes(role)) throw new ApiError("INVALID_INPUT");
+            const where = ["1=1"], values: (string | number)[] = [];
+            if (role !== "all") { where.push("u.role=?"); values.push(role); }
+            const query = url.searchParams.get("q")?.trim();
+            if (query) {
+                const like = `%${textField(query, 100).replace(/[\\%_]/g, "\\$&")}%`;
+                where.push("(u.name LIKE ? ESCAPE '\\' OR u.id LIKE ? ESCAPE '\\' OR EXISTS(SELECT 1 FROM oauth_accounts a WHERE a.user_id=u.id AND a.provider='google' AND a.email_verified=1 AND a.email LIKE ? ESCAPE '\\'))");
+                values.push(like, like, like);
+            }
+            const total = await db.prepare(`SELECT COUNT(*) AS count FROM users u WHERE ${where.join(" AND ")}`).bind(...values).first<{ count: number }>();
+            const rows = await db.prepare(`SELECT ${adminAccountColumns} FROM users u WHERE ${where.join(" AND ")} ORDER BY u.created_at DESC,u.id LIMIT 30 OFFSET ?`).bind(...values, (page - 1) * 30).all<Omit<AdminAccount, "providers"> & { providerList: string }>();
+            return json({ users: rows.results.map(adminAccount), total: total!.count, page, pageSize: 30 });
+        }
+        const adminUserMatch = path.match(/^admin\/users\/([^/]+)$/);
+        if (adminUserMatch && method === "GET") {
+            const id = textField(adminUserMatch[1], 100);
+            const account = await db.prepare(`SELECT ${adminAccountColumns} FROM users u WHERE u.id=?`).bind(id).first<Omit<AdminAccount, "providers"> & { providerList: string }>();
+            if (!account) throw new ApiError("NOT_FOUND", 404);
+            const profile = await db.prepare(`SELECT ${profileColumns},p.hidden FROM profiles p JOIN users u ON u.id=p.id WHERE p.id=?`).bind(id).first<Profile>();
+            return json({ user: adminAccount(account), profile: profile ? profileResult(profile) : null });
+        }
         if (path === "admin/disputes" && method === "GET") {
             const disputes = await db.prepare(`SELECT ${taskColumns},t.dispute_reason AS disputeReason FROM tasks t WHERE t.status='disputed' ORDER BY t.created_at DESC,t.id LIMIT 100`).all<Task & { disputeReason: string | null }>();
             return json({ disputes: disputes.results });

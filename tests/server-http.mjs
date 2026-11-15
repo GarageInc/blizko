@@ -24,6 +24,10 @@ if (existing.response.status === 404) {
 assert.equal((await api(`profiles/${proId}`)).response.status, 401);
 const ownProfile = await api("profile", { cookie: pro });
 assert.equal(ownProfile.data.profile.id, proId);
+assert.equal((await api("admin/users")).response.status, 401);
+assert.equal((await api("admin/users", { cookie: pro })).response.status, 403);
+assert.equal((await api("admin/reports", { cookie: customer })).response.status, 403);
+assert.equal((await api("me", { cookie: pro })).data.isAdmin, false);
 assert.equal((await api("profile/neighborhood")).response.status, 401);
 const neighborhood = await api("profile/neighborhood", { cookie: pro });
 assert.equal(neighborhood.response.status, 200);

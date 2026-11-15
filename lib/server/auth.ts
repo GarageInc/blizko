@@ -3,7 +3,7 @@ import { ApiError, cookie, database, hash, isLocalDevelopment, randomToken, read
 
 type ProviderId = AuthProvider["id"];
 const configs = {
-    google: { name: "Google", authorize: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token", userinfo: "https://openidconnect.googleapis.com/v1/userinfo", scope: "openid profile" },
+    google: { name: "Google", authorize: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token", userinfo: "https://openidconnect.googleapis.com/v1/userinfo", scope: "openid profile email" },
     yandex: { name: "Яндекс", authorize: "https://oauth.yandex.ru/authorize", token: "https://oauth.yandex.ru/token", userinfo: "https://login.yandex.ru/info?format=json", scope: "login:info login:avatar" },
     vk: { name: "VK", authorize: "https://id.vk.ru/authorize", token: "https://id.vk.ru/oauth2/auth", userinfo: "https://id.vk.ru/oauth2/user_info", scope: "vkid.personal_info" },
     x: { name: "X", authorize: "https://x.com/i/oauth2/authorize", token: "https://api.x.com/2/oauth2/token", userinfo: "https://api.x.com/2/users/me?user.fields=profile_image_url", scope: "users.read tweet.read" },
@@ -45,11 +45,23 @@ export async function upsertIdentity(db: D1Database, provider: string, subject: 
     ]);
     return (await db.prepare("SELECT id,name,role,avatar_url AS avatarUrl FROM users WHERE id=?").bind(id).first<User>())!;
 }
-export async function createSession(request: Request, db: D1Database, userId: string) {
+export async function isAdminSession(request: Request, env: Cloudflare.Env, user: User | null) {
+    const email = env.ADMIN_GOOGLE_EMAIL?.trim().toLowerCase();
+    const token = readCookie(request, "blizko_session");
+    if (!user || !email || !token) return false;
+    // Authority belongs to this Google session, never to a display name, gateway header or old ID grant.
+    const match = await database(env).prepare(`SELECT 1 AS allowed FROM sessions s
+        JOIN oauth_accounts a ON a.user_id=s.user_id AND a.provider='google'
+        WHERE s.token_hash=? AND s.user_id=? AND s.expires_at>? AND s.auth_provider='google'
+        AND s.verified_email=? AND a.email=? AND a.email_verified=1`)
+        .bind(await hash(token), user.id, new Date().toISOString(), email, email).first();
+    return Boolean(match);
+}
+export async function createSession(request: Request, db: D1Database, userId: string, authentication: { provider?: string; verifiedEmail?: string | null } = {}) {
     const token = randomToken(); const now = Date.now();
     await db.batch([
         db.prepare("DELETE FROM sessions WHERE expires_at<=?").bind(new Date(now).toISOString()),
-        db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)").bind(await hash(token), userId, new Date(now + 30 * 86400_000).toISOString()),
+        db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at,auth_provider,verified_email) VALUES(?,?,?,?,?)").bind(await hash(token), userId, new Date(now + 30 * 86400_000).toISOString(), authentication.provider ?? null, authentication.verifiedEmail ?? null),
     ]);
     return cookie(request, "blizko_session", token, 30 * 86400);
 }
@@ -66,6 +78,7 @@ function providerId(value: string): ProviderId {
 }
 export async function handleOAuth(request: Request, env: Cloudflare.Env, development: boolean): Promise<Response> {
     const url = new URL(request.url); const parts = url.pathname.split("/").filter(Boolean);
+    let returnTo = parts[1] === "google" && url.searchParams.get("returnTo") === "/admin" ? "/admin" : "/";
     try {
         const provider = providerId(parts[1] ?? ""); const action = parts[2]; const config = configs[provider];
         if (!providers(env, request, development).find(p => p.id === provider)?.available) throw new ApiError("OAUTH_UNAVAILABLE", 503);
@@ -77,17 +90,19 @@ export async function handleOAuth(request: Request, env: Cloudflare.Env, develop
             const state = randomToken(); const browser = randomToken(); const verifier = randomToken();
             await db.batch([
                 db.prepare("DELETE FROM oauth_states WHERE expires_at<=?").bind(new Date().toISOString()),
-                db.prepare("INSERT INTO oauth_states(state_hash,browser_hash,provider,verifier,expires_at) VALUES(?,?,?,?,?)").bind(await hash(state), await hash(browser), provider, verifier, new Date(Date.now() + 600_000).toISOString()),
+                db.prepare("INSERT INTO oauth_states(state_hash,browser_hash,provider,verifier,expires_at,return_to) VALUES(?,?,?,?,?,?)").bind(await hash(state), await hash(browser), provider, verifier, new Date(Date.now() + 600_000).toISOString(), returnTo),
             ]);
             const target = new URL(config.authorize);
             target.search = new URLSearchParams({ response_type: "code", client_id: clientId!, redirect_uri: redirectUri, scope: config.scope, state, code_challenge: await hash(verifier), code_challenge_method: provider === "vk" ? "s256" : "S256" }).toString();
+            if (provider === "google" && returnTo === "/admin") target.searchParams.set("prompt", "select_account");
             return new Response(null, { status: 302, headers: { Location: target.toString(), "Set-Cookie": cookie(request, "blizko_oauth", browser, 600), "Cache-Control": "no-store" } });
         }
         if (action !== "callback") throw new ApiError("NOT_FOUND", 404);
         const state = url.searchParams.get("state"); const browser = readCookie(request, "blizko_oauth");
         if (!state || !browser) throw new ApiError("OAUTH_STATE_INVALID", 400);
-        const saved = await db.prepare("DELETE FROM oauth_states WHERE state_hash=? AND browser_hash=? AND provider=? AND expires_at>? RETURNING verifier").bind(await hash(state), await hash(browser), provider, new Date().toISOString()).first<{ verifier: string }>();
+        const saved = await db.prepare("DELETE FROM oauth_states WHERE state_hash=? AND browser_hash=? AND provider=? AND expires_at>? RETURNING verifier,return_to AS returnTo").bind(await hash(state), await hash(browser), provider, new Date().toISOString()).first<{ verifier: string; returnTo: string }>();
         if (!saved) throw new ApiError("OAUTH_STATE_INVALID", 400);
+        returnTo = saved.returnTo === "/admin" && provider === "google" ? "/admin" : "/";
         const code = url.searchParams.get("code");
         if (!code || url.searchParams.has("error")) throw new ApiError("OAUTH_CANCELLED", 400);
         const body = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri, client_id: clientId!, code_verifier: saved.verifier });
@@ -109,19 +124,21 @@ export async function handleOAuth(request: Request, env: Cloudflare.Env, develop
             if (!nested || typeof nested !== "object") throw new ApiError("OAUTH_PROVIDER_FAILED", 502);
             profile = nested as Record<string, unknown>;
         }
-        const subject = profile.sub ?? profile.id ?? profile.user_id;
+        const subject = provider === "google" ? profile.sub : profile.sub ?? profile.id ?? profile.user_id;
         if (typeof subject !== "string" && typeof subject !== "number") throw new ApiError("OAUTH_PROVIDER_FAILED", 502);
         const displayName = profile.name ?? profile.display_name ?? [profile.first_name, profile.last_name].filter(Boolean).join(" ");
         let avatar: unknown = profile.picture ?? profile.profile_image_url ?? profile.avatar;
         if (provider === "yandex" && typeof profile.default_avatar_id === "string") avatar = `https://avatars.yandex.net/get-yapic/${encodeURIComponent(profile.default_avatar_id)}/islands-200`;
         const user = await upsertIdentity(db, provider, String(subject), (typeof displayName === "string" && displayName ? displayName : config.name).slice(0, 100), typeof avatar === "string" && avatar.startsWith("https://") ? avatar : null);
-        const responseHeaders = new Headers({ Location: "/", "Cache-Control": "no-store" });
-        responseHeaders.append("Set-Cookie", await createSession(request, db, user.id)); responseHeaders.append("Set-Cookie", cookie(request, "blizko_oauth", "", 0));
+        const verifiedEmail = provider === "google" && profile.email_verified === true && typeof profile.email === "string" && profile.email.length <= 254 ? profile.email.trim().toLowerCase() : null;
+        if (provider === "google") await db.prepare("UPDATE oauth_accounts SET email=?,email_verified=? WHERE user_id=? AND provider='google' AND subject=?").bind(verifiedEmail, verifiedEmail ? 1 : 0, user.id, String(subject)).run();
+        const responseHeaders = new Headers({ Location: returnTo, "Cache-Control": "no-store" });
+        responseHeaders.append("Set-Cookie", await createSession(request, db, user.id, { provider, verifiedEmail })); responseHeaders.append("Set-Cookie", cookie(request, "blizko_oauth", "", 0));
         return new Response(null, { status: 302, headers: responseHeaders });
     } catch (error) {
         const code = error instanceof ApiError ? error.code : "OAUTH_PROVIDER_FAILED";
         const status = error instanceof ApiError ? error.status : 502;
         if (status >= 500) console.error(JSON.stringify({ operation: "oauth", requestId: crypto.randomUUID(), status, code }));
-        return new Response(null, { status: 302, headers: { Location: `/?authError=${encodeURIComponent(code)}`, "Cache-Control": "no-store", "Set-Cookie": cookie(request, "blizko_oauth", "", 0) } });
+        return new Response(null, { status: 302, headers: { Location: `${returnTo}?authError=${encodeURIComponent(code)}`, "Cache-Control": "no-store", "Set-Cookie": cookie(request, "blizko_oauth", "", 0) } });
     }
 }

@@ -1,0 +1,1 @@
+CREATE INDEX `account_user` ON `oauth_accounts` (`user_id`);

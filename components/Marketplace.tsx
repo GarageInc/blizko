@@ -1065,7 +1065,6 @@ export default function Marketplace() {
                         {exampleMode && (
                             <aside className="example-catalog-notice" aria-label={examples.title}>
                                 <div><span className="example-badge">{examples.badge}</span><strong>{examples.title}</strong><span className="mobile-demo-copy">{mobileWords.demo}</span><p>{examples.notice}</p></div>
-                                <button className="outline-button" onClick={() => { setExamplesEnabled(false); navigate({ dialog: null, pro: null }, true); }}><span className="desktop-demo-hide">{examples.hide}</span><span className="mobile-demo-hide">{mobileWords.hideDemo}</span></button>
                             </aside>
                         )}
                         {!exampleMode && examplesLoaded && !loadError && !profiles.length && (

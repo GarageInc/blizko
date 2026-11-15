@@ -4783,9 +4783,9 @@ footer > span {
 .example-catalog-notice strong { margin-left: 10px; font-size: 15px; font-weight: 600; }
 .example-catalog-notice p { font-size: 12px; line-height: 1.7; margin: 8px 0 0; max-width: 760px; }
 .example-catalog-notice > button { flex-shrink: 0; min-height: 44px; font-size: 12px; }
-.pro-card[data-example] { border-style: dashed; border-color: #d9c9a6; }
+
 .card-example-badge { margin-bottom: 10px; }
-.rating-pin.example-pin { border: 2px dashed #c69b4e; }
+
 .example-explanation { display: flex; gap: 10px; background: #fffbf1; border: 1px solid #e6d6b4; border-radius: 12px; padding: 14px; margin: 18px 0; }
 .example-explanation > svg { flex-shrink: 0; color: #8c6b32; margin-top: 3px; }
 .example-explanation p { margin: 0; font-size: 13px; line-height: 1.75; color: #675333; }
@@ -4924,7 +4924,7 @@ footer > span {
     .mobile-service .mobile-map .pro-list > .empty-state { display: none; }
     .mobile-service .mobile-map .pro-list { display: flex; flex-direction: row; align-items: stretch; gap: 10px; max-height: none; overflow-x: auto; overflow-y: hidden; padding: 4px 12px 7px; scroll-snap-type: x mandatory; scroll-padding: 12px; scrollbar-width: none; pointer-events: auto; }
     .mobile-service .pro-card { border: 1px solid #e0e5df; border-radius: 20px; padding: 16px; background: #fff; box-shadow: 0 3px 16px #24382e08; animation: none; }
-    .mobile-service .pro-card[data-example] { border-style: solid; border-color: #e0d8c7; }
+
     .mobile-service .mobile-map .pro-card { flex: 0 0 min(320px, calc(100vw - 48px)); scroll-snap-align: start; box-shadow: 0 4px 18px #24382e14; padding: 13px 14px; }
     .mobile-service .card-example-badge { position: absolute; top: 10px; right: 13px; margin: 0; }
     .mobile-service .pro-main { gap: 11px; align-items: center; }
