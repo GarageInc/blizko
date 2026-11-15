@@ -40,6 +40,7 @@ import type { TaskDrafts } from "../lib/client/task-drafts";
 import { createRequestGate } from "../lib/client/request-gate";
 import { profileLocation } from "../lib/client/profile-location";
 import Modal from "./Modal";
+import MobileInstall from "./MobileInstall";
 import TaskBoard from "./TaskBoard";
 import type { WorkPoint } from "./LocalMap";
 const LocalMap = dynamic(() => import("./LocalMap"), {
@@ -87,6 +88,12 @@ interface Me {
 }
 export default function Marketplace() {
     const [lang, setLang] = useState<Lang>("ru");
+    const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+    const mobileWords = {
+        ru: { filters: "Фильтры", create: "Создать", profile: "Профиль", hideDemo: "Скрыть", demo: "Примеры для знакомства" },
+        en: { filters: "Filters", create: "Post", profile: "Profile", hideDemo: "Hide", demo: "Examples to explore" },
+        de: { filters: "Filter", create: "Erstellen", profile: "Profil", hideDemo: "Ausblenden", demo: "Beispiele zum Entdecken" },
+    }[lang];
     const t = dictionaries[lang];
     const u = uxWords[lang];
     const d = discoveryWords[lang];
@@ -715,7 +722,7 @@ export default function Marketplace() {
         if (userProfile) navigate({ tab: "tasks", category: userProfile.category, dialog: null, pro: null, task: null });
     };
     return (
-        <div className={`app page-${tab}`}>
+        <div className={`app mobile-service page-${tab} view-${mobileView} ${mobileFiltersOpen ? "filters-open" : ""}`}>
             <a className="skip-link" href="#main-content">
                 {u.skip}
             </a>
@@ -727,6 +734,9 @@ export default function Marketplace() {
                     {t.brand}
                     <span className="brand-period">.</span>
                 </a>
+                {tab === "pros" && <button className="mobile-area-button" onClick={() => setModal("area")} aria-label={`${t.changeArea}: ${cityName}, ${areaName}`}>
+                    <Icon name="pin" size={16} /><span>{areaName || cityName}</span><Icon name="chevron" size={13} />
+                </button>}
                 <nav className="main-nav" aria-label={t.specialists}>
                     <button
                         className={tab === "pros" ? "active" : ""}
@@ -837,6 +847,8 @@ export default function Marketplace() {
                                     e.preventDefault();
                                     setSearch(query);
                                     setTab("pros");
+                                    const focused = document.activeElement;
+                                    if (window.matchMedia("(pointer: coarse)").matches && focused instanceof HTMLElement && e.currentTarget.contains(focused)) focused.blur();
                                 }}
                             >
                                 <div className="search-field">
@@ -866,6 +878,10 @@ export default function Marketplace() {
                                         </button>
                                     )}
                                 </div>
+                                <button type="button" className={`mobile-filter-button ${onlyAvailable || onlyVerified ? "has-filters" : ""}`} aria-label={mobileWords.filters} aria-expanded={mobileFiltersOpen} aria-controls="discovery-filters" onClick={() => setMobileFiltersOpen((open) => !open)}>
+                                    <Icon name="filter" size={21} />
+                                    {(onlyAvailable || onlyVerified) && <span className="filter-indicator" />}
+                                </button>
                                 <button
                                     type="button"
                                     className="location-field"
@@ -995,7 +1011,7 @@ export default function Marketplace() {
                                 </button>
                             </div>
                         )}
-                        <div className="results-toolbar">
+                        <div className="results-toolbar" id="discovery-filters">
                             <div className="toggle-filters">
                                 <label className="switch-label">
                                     <input
@@ -1048,32 +1064,35 @@ export default function Marketplace() {
 
                         {exampleMode && (
                             <aside className="example-catalog-notice" aria-label={examples.title}>
-                                <div><span className="example-badge">{examples.badge}</span><strong>{examples.title}</strong><p>{examples.notice}</p></div>
-                                <button className="outline-button" onClick={() => { setExamplesEnabled(false); navigate({ dialog: null, pro: null }, true); }}>{examples.hide}</button>
+                                <div><span className="example-badge">{examples.badge}</span><strong>{examples.title}</strong><span className="mobile-demo-copy">{mobileWords.demo}</span><p>{examples.notice}</p></div>
+                                <button className="outline-button" onClick={() => { setExamplesEnabled(false); navigate({ dialog: null, pro: null }, true); }}><span className="desktop-demo-hide">{examples.hide}</span><span className="mobile-demo-hide">{mobileWords.hideDemo}</span></button>
                             </aside>
                         )}
                         {!exampleMode && examplesLoaded && !loadError && !profiles.length && (
                             <button className="text-button show-examples" onClick={() => setExamplesEnabled(true)}>{examples.show}<Icon name="arrow" size={16} /></button>
                         )}
+                        <div className={`discovery-grid mobile-${mobileView}`}>
                         <div className="mobile-map-toggle">
                             <button
                                 className={
                                     mobileView === "list" ? "active" : ""
                                 }
+                                aria-pressed={mobileView === "list"}
                                 onClick={() => setMobileView("list")}
                             >
                                 <Icon name="list" size={16} />
                                 {t.list}
+                                {ready && <span className="map-results-count">{shown.length}</span>}
                             </button>
                             <button
                                 className={mobileView === "map" ? "active" : ""}
+                                aria-pressed={mobileView === "map"}
                                 onClick={() => setMobileView("map")}
                             >
                                 <Icon name="map" size={16} />
                                 {t.map}
                             </button>
                         </div>
-                        <div className={`discovery-grid mobile-${mobileView}`}>
                             <section className="results-panel">
                                 <div className="results-heading">
                                     <h2>
@@ -1352,6 +1371,7 @@ export default function Marketplace() {
                 ) : (
                     <>
                         {tab === "mine" && me.user?.role === "pro" && userProfile && <NeighborhoodInsights profile={userProfile} lang={lang} t={t} onJobs={openNearbyJobs} />}
+                    {tab === "mine" && <MobileInstall lang={lang} />}
                     <TaskBoard
                         t={t}
                         lang={lang}
@@ -1436,6 +1456,7 @@ export default function Marketplace() {
             <nav className="mobile-bottom-nav" aria-label={t.mobileNavigation}>
                 <button
                     className={tab === "pros" ? "active" : ""}
+                    aria-current={tab === "pros" ? "page" : undefined}
                     onClick={() => setTab("pros")}
                 >
                     <Icon name="map" size={20} />
@@ -1443,13 +1464,18 @@ export default function Marketplace() {
                 </button>
                 <button
                     className={tab === "tasks" ? "active" : ""}
+                    aria-current={tab === "tasks" ? "page" : undefined}
                     onClick={() => setTab("tasks")}
                 >
                     <Icon name="bag" size={20} />
                     <span>{t.tasks}</span>
                 </button>
+                <button className="mobile-create-nav" aria-label={t.create} onClick={() => requireAuth("create", undefined, null)}>
+                    <Icon name="plus" size={22} /><span>{mobileWords.create}</span>
+                </button>
                 <button
                     className={tab === "mine" ? "active" : ""}
+                    aria-current={tab === "mine" ? "page" : undefined}
                     onClick={() => setTab("mine")}
                 >
                     <Icon name="message" size={20} />
@@ -1458,7 +1484,7 @@ export default function Marketplace() {
                 <button onClick={() => requireAuth("pro")}>
                     <Icon name="user" size={20} />
                     <span>
-                        {me.user?.role === "pro" ? t.account : t.become}
+                        {me.user?.role === "pro" ? mobileWords.profile : t.become}
                     </span>
                 </button>
             </nav>

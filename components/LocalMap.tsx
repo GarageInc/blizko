@@ -40,6 +40,7 @@ export default function LocalMap({
     const markers = useRef<LayerGroup | null>(null);
     const [ready, setReady] = useState(false);
     const [failed, setFailed] = useState(false);
+    const hasProfiles = profiles.length > 0;
     const selectRef = useRef(onSelect);
     selectRef.current = onSelect;
     useEffect(() => {
@@ -83,12 +84,19 @@ export default function LocalMap({
         };
     }, []);
     useEffect(() => {
-        if (ready) {
+        const instance = map.current;
+        if (ready && instance) {
+            const compact = window.matchMedia("(max-width: 700px), (max-width: 950px) and (max-height: 500px) and (pointer: coarse)").matches;
+            // Keep the search area above the mobile card rail. Stored coordinates
+            // and the search radius remain unchanged; this only frames the map.
+            const target = compact && hasProfiles
+                ? instance.unproject(instance.project(center, 14).add([0, Math.min(96, instance.getSize().y * 0.2)]), 14)
+                : center;
             if (window.matchMedia("(prefers-reduced-motion: reduce)").matches)
-                map.current?.setView(center, 14, { animate: false });
-            else map.current?.flyTo(center, 14, { duration: 0.7 });
+                instance.setView(target, 14, { animate: false });
+            else instance.flyTo(target, 14, { duration: 0.7 });
         }
-    }, [center[0], center[1], ready]);
+    }, [center[0], center[1], ready, hasProfiles]);
     useEffect(() => {
         if (!ready || !markers.current) return;
         let stopped = false;
@@ -136,8 +144,9 @@ export default function LocalMap({
                     icon: L.divIcon({
                         className: "map-pin-container",
                         html: el,
-                        iconSize: [67, 39],
-                        iconAnchor: [33, 47],
+                        iconSize: [72, 44],
+                        iconAnchor: [36, 49],
+                        popupAnchor: [0, -44],
                     }),
                     title: `${p.demonstration ? examples.badge + " · " : ""}${grouped ? `${t.mapLegend}: ${group.length}` : p.name}`,
                     keyboard: true,
