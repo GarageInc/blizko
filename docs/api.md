@@ -90,6 +90,7 @@ npx wrangler d1 execute DB --local --config dist/server/wrangler.json --file dri
 npx wrangler d1 execute DB --local --config dist/server/wrangler.json --file drizzle/0001_tidy_rattler.sql
 npx wrangler d1 execute DB --local --config dist/server/wrangler.json --file drizzle/0002_slow_alex_wilder.sql
 npx wrangler d1 execute DB --local --config dist/server/wrangler.json --file drizzle/0003_worthless_maggott.sql
+npx wrangler d1 execute DB --local --config dist/server/wrangler.json --file drizzle/0004_glamorous_xorn.sql
 ```
 
 These commands are first-time setup, not rerunnable migration tracking. Use the same local state directory as the development server; the default is `.wrangler/state`. Production database identity and migration application belong to the hosting control plane. Never use `--remote` against an unverified database.

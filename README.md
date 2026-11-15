@@ -17,6 +17,7 @@ node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_tidy_rattler.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_slow_alex_wilder.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0003_worthless_maggott.sql
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0004_glamorous_xorn.sql
 npm run dev -- --port 5187
 ```
 
@@ -64,7 +65,7 @@ npm run dev -- --port 5187
    | `ADMIN_GOOGLE_EMAIL` | Google email владельца; ровно один адрес, уже задан в runtime |
 
    В текущем Sites-проекте `APP_ORIGIN` и разрешённый адрес администратора уже настроены; остаются две переменные Google. Если настройку продолжает ассистент, сохраните значения в локальном игнорируемом `.dev.vars` и укажите путь к файлу, чтобы перенести их в runtime secrets. Заполненный файл не коммитить. Для локального запуска скопируйте `.env.example` в `.dev.vars`, заполните значения и перезапустите dev-сервер. Для production после изменения runtime-переменных нужна новая публикация сохранённой версии сайта.
-5. Миграция `0003_worthless_maggott.sql` добавляет признаки проверенной Google-идентичности и сессии. При Sites-публикации она входит в артефакт; на отдельном Worker примените миграции через свой процесс развёртывания один раз. Старые сессии автоматически не становятся административными — нужен новый вход через Google.
+5. Миграция `0003_worthless_maggott.sql` добавляет признаки проверенной Google-идентичности и сессии, `0004_glamorous_xorn.sql` — индекс для проверки сессии и каталога аккаунтов. При Sites-публикации они входят в артефакт; на отдельном Worker примените миграции через свой процесс развёртывания один раз. Старые сессии автоматически не становятся административными — нужен новый вход через Google.
 6. Откройте `/admin`, нажмите «Войти через Google» и выберите аккаунт владельца, соответствующий `ADMIN_GOOGLE_EMAIL`. После подтверждения Google вернёт на `/admin`. Проверяются provider, подтверждённый email и текущая действующая сессия; имя, email из заголовка запроса и обычный вход через Google внутри ChatGPT не подходят.
 
 Если Google требует подтверждения домена при проверке бренда, используйте собственный домен, подключённый к приложению, и обновите `APP_ORIGIN` и redirect URI. Не заявляйте владение `chatgpt.site`: это домен платформы. Условия и проверка доменов описаны [у Google](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification). Для открытия Google-входа всем пользователям отдельно завершите необходимую настройку аудитории и публикацию OAuth-приложения; это не расширяет права админки.

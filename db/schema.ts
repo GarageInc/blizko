@@ -8,7 +8,7 @@ export const users = sqliteTable("users", {
 export const accounts = sqliteTable("oauth_accounts", {
     id: text("id").primaryKey(), userId: text("user_id").notNull().references(() => users.id), provider: text("provider").notNull(), subject: text("subject").notNull(),
     email: text("email"), emailVerified: integer("email_verified").notNull().default(0),
-}, t => [uniqueIndex("account_provider_subject").on(t.provider, t.subject)]);
+}, t => [uniqueIndex("account_provider_subject").on(t.provider, t.subject), index("account_user").on(t.userId)]);
 export const sessions = sqliteTable("sessions", {
     tokenHash: text("token_hash").primaryKey(), userId: text("user_id").notNull().references(() => users.id), expiresAt: text("expires_at").notNull(),
     authProvider: text("auth_provider"), verifiedEmail: text("verified_email"),

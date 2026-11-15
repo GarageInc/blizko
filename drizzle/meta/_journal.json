@@ -29,6 +29,13 @@
       "when": 1794726609148,
       "tag": "0003_worthless_maggott",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1794729174605,
+      "tag": "0004_glamorous_xorn",
+      "breakpoints": true
     }
   ]
 }
