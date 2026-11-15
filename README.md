@@ -16,6 +16,7 @@ npm run build
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_mute_hercules.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_tidy_rattler.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_slow_alex_wilder.sql
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0003_worthless_maggott.sql
 npm run dev -- --port 5187
 ```
 
@@ -30,7 +31,7 @@ npm run dev -- --port 5187
 - Десять новых откликов в сутки UTC с атомарным ограничением, жалобы и защищённый API модерации.
 - Добровольные округлённые геоотметки: мастер добавляет, клиент разрешает публикацию. Оба могут отозвать согласие в задании.
 
-После успешной загрузки пустой выдачи автоматически показываются шесть анонимных сгенерированных примеров мастеров, отзывов и условных работ. Они явно помечены как демонстрация, не смешиваются с реальными результатами и не попадают в D1, рейтинги или счётчик коллег. Можно переключиться на реальные результаты. Примеры нельзя пригласить или раскрыть входом; создать настоящее задание можно отдельно. Ошибка API не подменяется демоданными. В режиме разработки на loopback-адресе есть явные тестовые сессии «Заказчик / Мастер»; в production этот вход отсутствует. Для двух ролей используйте отдельные профили браузера либо переключайте локальную сессию.
+После успешной загрузки пустой выдачи автоматически показываются шесть анонимных сгенерированных примеров мастеров, отзывов и условных работ. Они явно помечены как демонстрация, не смешиваются с реальными результатами и не попадают в D1, рейтинги или счётчик коллег. Кнопка «Только реальные мастера» временно убрана; настоящие результаты автоматически заменяют примеры. Примеры нельзя пригласить или раскрыть входом; создать настоящее задание можно отдельно. Ошибка API не подменяется демоданными. В режиме разработки на loopback-адресе есть явные тестовые сессии «Заказчик / Мастер»; в production этот вход отсутствует. Для двух ролей используйте отдельные профили браузера либо переключайте локальную сессию.
 
 ## Вход и публикация
 
@@ -39,6 +40,36 @@ npm run dev -- --port 5187
 В опубликованном Sites-приложении карта доступна без регистрации, а для открытия имён и работы с заданиями доступен вход через ChatGPT. `SITES_AUTH_ENABLED=true` допустим **только за доверенным Sites gateway**, который очищает поддельные identity headers. На отдельном Worker оставьте выключенным. `APP_ORIGIN` должен совпадать с адресом приложения. Имена настроек — в [.env.example](.env.example); локальные значения — в игнорируемом `.dev.vars`, production — в runtime secrets хостинга.
 
 Манифест `.openai/hosting.json` связывает приложение с Sites и D1; `scripts/vite/sites-vite-plugin.ts` включает SQL-миграции в артефакт публикации. `npm run build` также подходит для отдельного Cloudflare Worker с настройкой реального D1 binding.
+
+## Настройка Google OAuth и доступ в админку
+
+Админка: [открыть `/admin`](https://blizko-garageinc.givinghotel8.chatgpt.site/admin). В ней доступны поиск пользователей, фильтр «Заказчики / Мастера», страницы выдачи, полные анкеты, включая скрытые, и прежние жалобы/споры. Демоанкет в базе и админке нет. Доступ к данным выдаётся **только Google-сессии с подтверждённым адресом владельца из `ADMIN_GOOGLE_EMAIL`**. Сам адрес хранится в runtime-настройках, а не в репозитории. Вход через ChatGPT, VK, Яндекс, X или старый `ADMIN_USER_IDS` прав не даёт. Пока Client ID и Client Secret не добавлены, админка остаётся закрытой и показывает инструкцию настройки.
+
+1. Войдите в [Google Cloud Console](https://console.cloud.google.com/) и создайте или выберите проект для Blizko. Откройте Google Auth Platform. Если настройка ещё не начиналась, заполните начальные сведения о приложении: название Blizko, контактный адрес и email поддержки. Для обычного Gmail выбирайте внешнюю аудиторию. Разделы настройки описаны в [руководстве Google Auth Platform](https://support.google.com/cloud/answer/15544987?hl=en).
+2. Для первого входа оставьте приложение в режиме тестирования и добавьте Google-аккаунт владельца из `ADMIN_GOOGLE_EMAIL` в список тестовых пользователей в разделе Audience. В Data Access достаточно `openid`, `profile`, `email`: приложение запрашивает их само. Gmail API, доступ к почте и сервисный аккаунт не нужны. Настройка базовых разрешений: [документация Google](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid).
+3. В разделе Clients создайте OAuth-клиент типа Web application. В **Authorized redirect URIs** добавьте точный адрес:
+
+   ```text
+   https://blizko-garageinc.givinghotel8.chatgpt.site/auth/google/callback
+   ```
+
+   Для отдельной локальной разработки можно добавить `http://localhost:5187/auth/google/callback`. В таком случае задайте локальный `APP_ORIGIN=http://localhost:5187` и открывайте приложение именно через `localhost:5187`. Blizko использует серверный OAuth; JavaScript SDK и One Tap подключать не требуется. Создание web-клиента: [официальная инструкция](https://developers.google.com/workspace/guides/create-credentials?hl=en).
+4. Сохраните выданные Client ID и Client Secret сразу после создания. Секрет не кладите в README, GitHub Issues или коммит. Для опубликованного сайта добавьте в runtime-настройки хостинга:
+
+   | Переменная | Значение |
+   | --- | --- |
+   | `APP_ORIGIN` | `https://blizko-garageinc.givinghotel8.chatgpt.site` |
+   | `GOOGLE_CLIENT_ID` | Client ID созданного web-клиента |
+   | `GOOGLE_CLIENT_SECRET` | Client Secret этого же клиента; хранить как secret |
+   | `ADMIN_GOOGLE_EMAIL` | Google email владельца; ровно один адрес, уже задан в runtime |
+
+   В текущем Sites-проекте `APP_ORIGIN` и разрешённый адрес администратора уже настроены; остаются две переменные Google. Если настройку продолжает ассистент, сохраните значения в локальном игнорируемом `.dev.vars` и укажите путь к файлу, чтобы перенести их в runtime secrets. Заполненный файл не коммитить. Для локального запуска скопируйте `.env.example` в `.dev.vars`, заполните значения и перезапустите dev-сервер. Для production после изменения runtime-переменных нужна новая публикация сохранённой версии сайта.
+5. Миграция `0003_worthless_maggott.sql` добавляет признаки проверенной Google-идентичности и сессии. При Sites-публикации она входит в артефакт; на отдельном Worker примените миграции через свой процесс развёртывания один раз. Старые сессии автоматически не становятся административными — нужен новый вход через Google.
+6. Откройте `/admin`, нажмите «Войти через Google» и выберите аккаунт владельца, соответствующий `ADMIN_GOOGLE_EMAIL`. После подтверждения Google вернёт на `/admin`. Проверяются provider, подтверждённый email и текущая действующая сессия; имя, email из заголовка запроса и обычный вход через Google внутри ChatGPT не подходят.
+
+Если Google требует подтверждения домена при проверке бренда, используйте собственный домен, подключённый к приложению, и обновите `APP_ORIGIN` и redirect URI. Не заявляйте владение `chatgpt.site`: это домен платформы. Условия и проверка доменов описаны [у Google](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification). Для открытия Google-входа всем пользователям отдельно завершите необходимую настройку аудитории и публикацию OAuth-приложения; это не расширяет права админки.
+
+Типовые ошибки: `redirect_uri_mismatch` — сверить схему, домен, порт и путь callback без лишнего `/`; отказ Google в тестовом режиме — проверить список тестовых пользователей; отказ самой админки — выбрать нужный аккаунт, проверить `ADMIN_GOOGLE_EMAIL` и войти заново через Google. Подробности протокола: [docs/auth.md](docs/auth.md).
 
 ## Проверки
 

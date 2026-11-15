@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/client/api";
 import {
     dictionaries,
@@ -7,14 +7,17 @@ import {
     errorText,
     type Lang,
 } from "../lib/client/i18n";
-import type { Task } from "../lib/server/contracts";
+import type { AuthProvider, Task } from "../lib/server/contracts";
 import Icon from "./Icon";
 import Modal from "./Modal";
+import AdminDirectory from "./AdminDirectory";
+import { createRequestGate } from "../lib/client/request-gate";
 const words = {
     ru: {
-        title: "Рабочее место оператора",
+        title: "Администрирование",
         subtitle:
-            "Жалобы и споры. Доступ определяется серверным списком администраторов.",
+            "Пользователи, анкеты мастеров, жалобы и споры.",
+        users: "Пользователи и мастера", cases: "Жалобы и споры", google: "Войти через Google", setup: "Вход Google ещё не настроен.", guide: "Инструкция в README",
         reports: "Жалобы",
         disputes: "Споры по заданиям",
         empty: "Открытых обращений нет",
@@ -26,7 +29,7 @@ const words = {
         confirmNote:
             "Проверьте объект и причину обращения. Возврат в работу снова потребует подтверждения выполнения заказчиком.",
         restricted:
-            "Нужны права оператора. Войдите в разрешённую учётную запись и настройте ADMIN_USER_IDS на сервере.",
+            "Доступ только через разрешённый аккаунт Google с подтверждённым email. Другие способы входа не дают прав администратора.",
         home: "К сервису",
         reason: "Причина",
         target: "Объект",
@@ -34,9 +37,10 @@ const words = {
         pro: "Исполнитель",
     },
     en: {
-        title: "Operator workspace",
+        title: "Administration",
         subtitle:
-            "Reports and disputes. Access requires a server-managed admin allowlist.",
+            "Users, professional profiles, reports and disputes.",
+        users: "Users and professionals", cases: "Reports and disputes", google: "Sign in with Google", setup: "Google sign-in is not configured yet.", guide: "Setup instructions in README",
         reports: "Reports",
         disputes: "Task disputes",
         empty: "No open cases",
@@ -48,7 +52,7 @@ const words = {
         confirmNote:
             "Review the target and reason. Resuming work still requires the customer to confirm completion.",
         restricted:
-            "Operator access required. Sign in with an allowed account and configure ADMIN_USER_IDS on the server.",
+            "Access requires the allowed Google account with a verified email. Other sign-in methods do not grant administrator access.",
         home: "Back to Blizko",
         reason: "Reason",
         target: "Target",
@@ -56,9 +60,10 @@ const words = {
         pro: "Professional",
     },
     de: {
-        title: "Arbeitsplatz für Moderation",
+        title: "Administration",
         subtitle:
-            "Meldungen und Konflikte. Zugriff nur für serverseitig freigegebene Administratoren.",
+            "Nutzer, Dienstleisterprofile, Meldungen und Konflikte.",
+        users: "Nutzer und Profis", cases: "Meldungen und Konflikte", google: "Mit Google anmelden", setup: "Die Google-Anmeldung ist noch nicht eingerichtet.", guide: "Anleitung in README",
         reports: "Meldungen",
         disputes: "Auftragskonflikte",
         empty: "Keine offenen Fälle",
@@ -70,7 +75,7 @@ const words = {
         confirmNote:
             "Ziel und Grund prüfen. Nach Fortsetzung muss der Kunde den Abschluss bestätigen.",
         restricted:
-            "Moderatorzugriff erforderlich. Mit freigegebenem Konto anmelden und ADMIN_USER_IDS am Server einrichten.",
+            "Zugriff nur mit dem freigegebenen Google-Konto und bestätigter E-Mail. Andere Anmeldemethoden gewähren keine Administratorrechte.",
         home: "Zurück zu Blizko",
         reason: "Grund",
         target: "Ziel",
@@ -106,30 +111,54 @@ export default function AdminConsole() {
     const [disputes, setDisputes] = useState<Dispute[]>([]);
     const [action, setAction] = useState<Action | null>(null);
     const [busy, setBusy] = useState(false);
+    const [section, setSection] = useState<"users" | "cases">("users");
+    const [googleAvailable, setGoogleAvailable] = useState(false);
+    const [authError, setAuthError] = useState("");
+    const requests = useRef(createRequestGate());
+    const accessLost = useCallback(() => {
+        requests.current.invalidate();
+        setAllowed(false); setReports([]); setDisputes([]); setAction(null); setLoading(false);
+    }, []);
     const load = useCallback(async () => {
+        const current = requests.current.begin();
         setError("");
         setLoading(true);
+        setAllowed(false); setReports([]); setDisputes([]); setAction(null);
         try {
-            const me = await api<{ isAdmin: boolean }>("/me");
+            const [me, auth] = await Promise.all([api<{ isAdmin: boolean }>("/me"), api<{ providers: AuthProvider[] }>("/auth/providers")]);
+            if (!current()) return;
+            setGoogleAvailable(auth.providers.some((provider) => provider.id === "google" && provider.available));
             setAllowed(me.isAdmin);
             if (!me.isAdmin) return;
             const [reports, disputes] = await Promise.all([
                 api<{ reports: Report[] }>("/admin/reports"),
                 api<{ disputes: Dispute[] }>("/admin/disputes"),
             ]);
-            setReports(reports.reports.filter((r) => r.status === "open"));
-            setDisputes(disputes.disputes);
+            if (current()) {
+                setReports(reports.reports.filter((r) => r.status === "open"));
+                setDisputes(disputes.disputes);
+            }
         } catch (e) {
+            if (!current()) return;
+            accessLost();
             setError(errorText((e as Error).message, t));
         } finally {
-            setLoading(false);
+            if (current()) setLoading(false);
         }
-    }, [t]);
+    }, [t, accessLost]);
     useEffect(() => {
         setLang(detectLanguage());
+        const url = new URL(location.href);
+        const code = url.searchParams.get("authError");
+        if (code) {
+            setAuthError(code);
+            url.searchParams.delete("authError");
+            history.replaceState(history.state, "", url.pathname + url.search);
+        }
     }, []);
     useEffect(() => {
         void load();
+        return () => requests.current.invalidate();
     }, [load]);
     async function resolve() {
         if (!action) return;
@@ -142,6 +171,7 @@ export default function AdminConsole() {
             setAction(null);
             await load();
         } catch (e) {
+            if (["AUTH_REQUIRED", "FORBIDDEN"].includes((e as Error).message)) accessLost();
             setError(errorText((e as Error).message, t));
         } finally {
             setBusy(false);
@@ -164,19 +194,28 @@ export default function AdminConsole() {
                     {t.reload}
                 </button>
             </div>
-            {error && (
+            {(error || authError) && (
                 <div className="error-banner" role="alert">
-                    {error}
+                    {error || errorText(authError, t)}
                 </div>
             )}
             {loading ? (
                 <p>{t.loading}</p>
             ) : !allowed ? (
-                <div className="notice">
-                    <Icon name="shield" />
-                    {w.restricted}
+                <div className="admin-login-card">
+                    <p>{w.restricted}</p>
+                    {googleAvailable ? <a className="primary-button" href="/auth/google/start?returnTo=%2Fadmin" target="_top">{w.google}<Icon name="arrow" size={18} /></a> : <>
+                        <p>{w.setup}</p><a className="text-button" href="https://github.com/GarageInc/blizko#настройка-google-oauth-и-доступ-в-админку" target="_blank" rel="noopener noreferrer">{w.guide}<Icon name="arrow" size={16} /></a>
+                    </>}
                 </div>
             ) : (
+                <>
+                <nav className="segmented-control admin-section-tabs" aria-label={w.title}>
+                    <button className={section === "users" ? "active" : ""} aria-pressed={section === "users"} onClick={() => setSection("users")}>{w.users}</button>
+                    <button className={section === "cases" ? "active" : ""} aria-pressed={section === "cases"} onClick={() => setSection("cases")}>{w.cases}</button>
+                    <button onClick={() => { accessLost(); void api("/auth/logout", { method: "POST", body: "{}" }).catch((error: Error) => setError(errorText(error.message, t))); }}>{t.logout}</button>
+                </nav>
+                {section === "users" ? <AdminDirectory lang={lang} t={t} onAccessLost={accessLost} /> :
                 <div className="admin-columns">
                     <section>
                         <h2>
@@ -276,6 +315,8 @@ export default function AdminConsole() {
                         ))}
                     </section>
                 </div>
+                }
+                </>
             )}
             {action && (
                 <Modal

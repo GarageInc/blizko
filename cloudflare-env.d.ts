@@ -4,7 +4,9 @@ declare namespace Cloudflare {
         BUCKET?: R2Bucket;
         APP_ORIGIN?: string;
         SITES_AUTH_ENABLED?: string;
+        /** Legacy setting is ignored; retained for regression checks only. */
         ADMIN_USER_IDS?: string;
+        ADMIN_GOOGLE_EMAIL?: string;
         GOOGLE_CLIENT_ID?: string;
         GOOGLE_CLIENT_SECRET?: string;
         YANDEX_CLIENT_ID?: string;

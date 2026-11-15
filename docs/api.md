@@ -34,9 +34,11 @@ Mutation bodies are JSON objects, including `{}` for actions without fields. Sam
 | DELETE `/api/tasks/:id/checkin` | — | `{ok:true}`; professional withdraws checkin and its public visibility |
 | PATCH `/api/tasks/:id/location-consent` | `{shareApproximateLocation:boolean}` | `{ok:true}`; customer changes consent on a completed task |
 | POST `/api/reports` | `{targetType:"profile"\|"task"\|"review",targetId,reason}` | `{id}`, 201 |
-| GET `/api/admin/disputes` | admin user ID allowlist | `{disputes}`; task fields plus `disputeReason`, at most 100 |
+| GET `/api/admin/users` | verified allowed Google session; `role=all\|customer\|pro`, `q`, `page` | `{users,total,page,pageSize:30}`; real accounts, including hidden profiles |
+| GET `/api/admin/users/:id` | verified allowed Google session | `{user,profile}`; account metadata and full professional profile including hidden, or 404 |
+| GET `/api/admin/disputes` | verified allowed Google session | `{disputes}`; task fields plus `disputeReason`, at most 100 |
 | PATCH `/api/admin/disputes/:id` | `{resolution:"resume"\|"cancel"}` | `{id,status}`; `disputed → assigned` or `disputed → cancelled` |
-| GET `/api/admin/reports` | admin user ID allowlist | `{reports}` |
+| GET `/api/admin/reports` | verified allowed Google session | `{reports}` |
 | PATCH `/api/admin/reports/:id` | `{resolution:"dismiss"\|"hide"}` | `{ok:true}` |
 
 Category IDs: `plumbing`, `electrical`, `handyman`. The pilot intentionally supports these three. Amounts are plain numbers in the pilot's displayed currency; currency conversion is not performed. Negative/non-finite values are rejected. Rating is an integer 1–5.
@@ -69,7 +71,7 @@ A review INSERT selects from the completed task owned by the author and its assi
 
 Only the customer sees every bid; each professional sees their own bid. Messages and private checkins are returned only to the customer and selected professional. Conversations return the newest 300 messages in chronological order; older-message pagination is not yet exposed. All stored locations are rounded to 0.01 degree. Exact addresses and raw GPS coordinates are not collected or persisted. A checkin requires explicit professional consent. Public works additionally require customer location-sharing consent on confirmation; default is private. Public work `taskTitle` is the category ID, not customer free text. A public work has `hasCheckin:true` and `customerConfirmed:true`; neither means independent verification or live location. No actual checkin/photo proof is fabricated.
 
-Task creation and reports are capped at 20/user/UTC day. Messaging is capped at 60/user/minute. Profile moderation persists across profile edits. Access to admin endpoints is based on internal IDs in `ADMIN_USER_IDS`.
+Task creation and reports are capped at 20/user/UTC day. Messaging is capped at 60/user/minute. Profile moderation persists across profile edits. Every admin endpoint requires the current session's verified Google email to match `ADMIN_GOOGLE_EMAIL`, with matching verified provider-account evidence. `ADMIN_USER_IDS` is ignored. Directory projections include basic identity, creation date, provider names, verified Google email and profile existence/visibility; never OAuth subjects or session secrets. Search escapes SQL wildcards and is parameterized. Admin detail is explicitly allowed to include hidden professional profiles, independently of public discovery limits.
 
 ## Professional work area
 
@@ -87,6 +89,7 @@ For a fresh local database after a build, the generated Wrangler config can be u
 npx wrangler d1 execute DB --local --config dist/server/wrangler.json --file drizzle/0000_mute_hercules.sql
 npx wrangler d1 execute DB --local --config dist/server/wrangler.json --file drizzle/0001_tidy_rattler.sql
 npx wrangler d1 execute DB --local --config dist/server/wrangler.json --file drizzle/0002_slow_alex_wilder.sql
+npx wrangler d1 execute DB --local --config dist/server/wrangler.json --file drizzle/0003_worthless_maggott.sql
 ```
 
 These commands are first-time setup, not rerunnable migration tracking. Use the same local state directory as the development server; the default is `.wrangler/state`. Production database identity and migration application belong to the hosting control plane. Never use `--remote` against an unverified database.

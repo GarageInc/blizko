@@ -35,11 +35,18 @@ function fixture() {
         const response = await request("profile", "PATCH", { name: subject, category: "plumbing", bio: "Experienced local plumbing professional", priceFrom: 500, lat: 55.751234, lng: 37.611234, area: "Test area", available: true }, actor.cookie);
         assert.equal(response.status, 200); return actor;
     }
+    async function admin() {
+        const user = await upsertIdentity(db, "google", "owner-google-subject", "Owner", null);
+        env.ADMIN_GOOGLE_EMAIL = "owner@example.test";
+        await db.prepare("UPDATE oauth_accounts SET email=?,email_verified=1 WHERE user_id=? AND provider='google'").bind(env.ADMIN_GOOGLE_EMAIL, user.id).run();
+        const header = await createSession(new Request("http://localhost"), db, user.id, { provider: "google", verifiedEmail: env.ADMIN_GOOGLE_EMAIL });
+        return { user, cookie: header.split(";")[0] };
+    }
     async function task(cookie: string, suffix = "") {
         const response = await request("tasks", "POST", { title: `Fix leaking tap ${suffix}`, description: "The kitchen tap leaks and needs replacement", category: "plumbing", lat: 55.751234, lng: 37.611234, area: "Test area", budget: 2000 }, cookie);
         assert.equal(response.status, 201); return (await response.json() as { task: { id: string } }).task;
     }
-    return { sqlite, db, env, request, identity, professional, task };
+    return { sqlite, db, env, request, identity, professional, admin, task };
 }
 
 test("production rejects demo login and spoofed Sites headers; local demo is explicit", async () => {
@@ -126,14 +133,14 @@ test("approximate checkins require pro consent and public works require customer
     } finally { f.sqlite.close(); }
 });
 
-test("admin allowlist controls moderation and hiding a profile does not get undone by edits", async () => {
+test("verified Google admin controls moderation and hiding a profile does not get undone by edits", async () => {
     const f = fixture();
     try {
         const customer = await f.identity("customer"); const pro = await f.professional("pro");
         const report = await (await f.request("reports", "POST", { targetType: "profile", targetId: pro.user.id, reason: "Please investigate this profile" }, customer.cookie)).json() as { id: string };
         assert.equal((await f.request("admin/reports", "GET", undefined, customer.cookie)).status, 403);
-        f.env.ADMIN_USER_IDS = customer.user.id;
-        assert.equal((await f.request(`admin/reports/${report.id}`, "PATCH", { resolution: "hide" }, customer.cookie)).status, 200);
+        const admin = await f.admin();
+        assert.equal((await f.request(`admin/reports/${report.id}`, "PATCH", { resolution: "hide" }, admin.cookie)).status, 200);
         assert.equal((await f.request(`profiles/${pro.user.id}`, "GET", undefined, pro.cookie)).status, 404);
         await f.request("profile", "PATCH", { name: "pro", category: "plumbing", bio: "Changed profile to bypass moderation", priceFrom: 100, lat: 55, lng: 37, area: "Area", available: true }, pro.cookie);
         assert.equal((await f.request(`profiles/${pro.user.id}`, "GET", undefined, pro.cookie)).status, 404);
@@ -257,8 +264,7 @@ test("dispute resolution is operator-only, atomic and cannot bypass customer con
     const f = fixture(); const logs: string[] = [];
     t.mock.method(console, "info", (line: string) => { logs.push(line); });
     try {
-        const admin = await f.identity("operator"); const owner = await f.identity("owner"); const pro = await f.professional("pro");
-        f.env.ADMIN_USER_IDS = admin.user.id;
+        const admin = await f.admin(); const owner = await f.identity("owner"); const pro = await f.professional("pro");
         async function disputedTask(suffix: string) {
             const task = await f.task(owner.cookie, suffix);
             const bid = await (await f.request(`tasks/${task.id}/bids`, "POST", { message: "Available for this task" }, pro.cookie)).json() as { id: string };
@@ -558,5 +564,82 @@ test("client examples never become real profiles, invitations or neighborhood co
         const stats = await (await f.request("profile/neighborhood", "GET", undefined, pro.cookie)).json() as { neighborhood: { nearbyPros: number; openTasks: number } };
         assert.equal(stats.neighborhood.nearbyPros, 0);
         assert.equal(stats.neighborhood.openTasks, 0);
+    } finally { f.sqlite.close(); }
+});
+
+test("admin directory rejects legacy ID grants and all non-Google or unverified sessions", async () => {
+    const f = fixture();
+    try {
+        const visitor = await f.identity("Not an administrator");
+        f.env.ADMIN_USER_IDS = visitor.user.id;
+        assert.equal((await f.request("admin/users")).status, 401);
+        assert.equal((await f.request("admin/users", "GET", undefined, visitor.cookie)).status, 403);
+        assert.equal((await (await f.request("me", "GET", undefined, visitor.cookie)).json() as { isAdmin: boolean }).isAdmin, false);
+    } finally { f.sqlite.close(); }
+});
+
+test("only a Google callback with the allowlisted verified email grants admin access", async () => {
+    const f = fixture(); const originalFetch = globalThis.fetch;
+    try {
+        f.env.APP_ORIGIN = "http://localhost";
+        f.env.GOOGLE_CLIENT_ID = "test-client"; f.env.GOOGLE_CLIENT_SECRET = "test-secret";
+        f.env.ADMIN_GOOGLE_EMAIL = "owner@example.test";
+        async function login(profile: Record<string, unknown>) {
+            const start = await handleOAuth(new Request("http://localhost/auth/google/start?returnTo=%2Fadmin"), f.env, true);
+            const location = new URL(start.headers.get("location")!);
+            assert.ok(location.searchParams.get("scope")!.split(" ").includes("email"));
+            assert.equal(location.searchParams.get("prompt"), "select_account");
+            globalThis.fetch = async (input) => String(input).includes("/token") ? Response.json({ access_token: "test-access-token" }) : Response.json(profile);
+            const callback = await handleOAuth(new Request(`http://localhost/auth/google/callback?state=${encodeURIComponent(location.searchParams.get("state")!)}&code=test-code`, { headers: { Cookie: start.headers.get("set-cookie")!.split(";")[0] } }), f.env, true);
+            assert.equal(callback.headers.get("location"), "/admin");
+            return callback.headers.getSetCookie().find(value => value.startsWith("blizko_session="))!.split(";")[0];
+        }
+        const ownerCookie = await login({ sub: "owner-google", name: "Owner", email: "OWNER@example.test", email_verified: true });
+        assert.equal((await (await f.request("me", "GET", undefined, ownerCookie)).json() as { isAdmin: boolean }).isAdmin, true);
+        assert.equal((await f.request("admin/users", "GET", undefined, ownerCookie)).status, 200);
+        for (const [index, claims] of [{ email: "other@example.test", email_verified: true }, { email: "owner@example.test", email_verified: false }, { email: "owner@example.test", email_verified: "true" }, { email: "owner@example.test" }].entries()) {
+            const cookie = await login({ sub: `not-owner-${index}`, name: "Other", ...claims });
+            assert.equal((await f.request("admin/users", "GET", undefined, cookie)).status, 403);
+        }
+        const owner = (await (await f.request("me", "GET", undefined, ownerCookie)).json() as { user: { id: string } }).user;
+        const plain = await createSession(new Request("http://localhost"), f.db, owner.id);
+        f.env.ADMIN_USER_IDS = owner.id;
+        assert.equal((await f.request("admin/users", "GET", undefined, plain.split(";")[0])).status, 403);
+        const wrongProvider = await createSession(new Request("http://localhost"), f.db, owner.id, { provider: "vk", verifiedEmail: f.env.ADMIN_GOOGLE_EMAIL });
+        assert.equal((await f.request("admin/users", "GET", undefined, wrongProvider.split(";")[0])).status, 403);
+        await login({ sub: "owner-google", name: "Owner", email: "owner@example.test", email_verified: false });
+        assert.equal((await f.request("admin/users", "GET", undefined, ownerCookie)).status, 403);
+        f.env.SITES_AUTH_ENABLED = "true";
+        assert.equal((await f.request("admin/users", "GET", undefined, undefined, false, { "oai-authenticated-user-id": "fake-owner", "oai-authenticated-user-email": "owner@example.test" })).status, 403);
+        assert.equal((await f.request("auth/logout", "POST", {}, ownerCookie)).status, 200);
+        assert.equal((await f.request("admin/users", "GET", undefined, ownerCookie)).status, 401);
+    } finally { globalThis.fetch = originalFetch; f.sqlite.close(); }
+});
+
+test("admin directory paginates real accounts, escapes search, includes hidden professional details and never exposes auth secrets", async () => {
+    const f = fixture();
+    try {
+        const admin = await f.admin();
+        const pro = await f.professional("Hidden professional");
+        f.sqlite.prepare("UPDATE profiles SET hidden=1 WHERE id=?").run(pro.user.id);
+        const insert = f.sqlite.prepare("INSERT INTO users(id,name,created_at) VALUES(?,?,?)");
+        for (let i = 0; i < 35; i++) insert.run(`directory-${i}`, i === 0 ? "Literal_%name" : `Person ${i}`, "2000-01-01");
+        const first = await (await f.request("admin/users", "GET", undefined, admin.cookie)).json() as { users: { id: string; googleEmail: string | null }[]; total: number; pageSize: number };
+        assert.equal(first.total, 37); assert.equal(first.users.length, 30); assert.equal(first.pageSize, 30);
+        const second = await (await f.request("admin/users?page=2", "GET", undefined, admin.cookie)).json() as { users: { id: string }[] };
+        assert.equal(new Set([...first.users, ...second.users].map(u => u.id)).size, 37);
+        assert.equal(JSON.stringify(first).includes("owner-google-subject"), false);
+        assert.equal(JSON.stringify(first).includes("token_hash"), false);
+        const match = await (await f.request("admin/users?q=%25", "GET", undefined, admin.cookie)).json() as { users: { name: string }[] };
+        assert.deepEqual(match.users.map(u => u.name), ["Literal_%name"]);
+        const professionals = await (await f.request("admin/users?role=pro", "GET", undefined, admin.cookie)).json() as { users: { id: string; profileHidden: boolean }[] };
+        assert.deepEqual(professionals.users.map(u => [u.id, u.profileHidden]), [[pro.user.id, true]]);
+        const detail = await (await f.request(`admin/users/${pro.user.id}`, "GET", undefined, admin.cookie)).json() as { user: { name: string }; profile: { hidden: boolean; bio: string } };
+        assert.equal(detail.user.name, "Hidden professional"); assert.equal(detail.profile.hidden, true); assert.ok(detail.profile.bio);
+        assert.equal((await f.request(`admin/users/${pro.user.id}`, "GET", undefined, pro.cookie)).status, 403);
+        for (const query of ["page=0", "page=1.5", "role=administrator"]) assert.equal((await f.request(`admin/users?${query}`, "GET", undefined, admin.cookie)).status, 400);
+        assert.equal((await f.request("admin/users/example-123-1000", "GET", undefined, admin.cookie)).status, 404);
+        f.env.ADMIN_GOOGLE_EMAIL = "changed@example.test";
+        assert.equal((await f.request("admin/users", "GET", undefined, admin.cookie)).status, 403);
     } finally { f.sqlite.close(); }
 });

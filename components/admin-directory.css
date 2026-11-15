@@ -1,0 +1,34 @@
+.admin-directory-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 22px 0 12px; }
+.admin-directory-filters > label { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 180px; font-size: 12px; color: #526252; }
+.admin-directory-filters > label:first-child { flex: 2; }
+.admin-directory-filters :is(input, select) { width: 100%; min-height: 48px; border: 1px solid #dce4d8; background: #fff; color: #263c2d; border-radius: 12px; padding: 11px; font-size: 16px; }
+.admin-directory-count { margin: 16px 0; font-size: 13px; color: #586955; }
+.admin-user-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.admin-user-card { min-width: 0; border: 1px solid #dee5d9; background: #fff; border-radius: 18px; padding: 18px; display: flex; flex-direction: column; align-items: start; gap: 12px; }
+.admin-user-card code, .admin-user-detail code { overflow-wrap: anywhere; font-size: 11px; }
+.admin-user-heading { display: flex; gap: 11px; align-items: center; width: 100%; }
+.admin-user-heading > div { min-width: 0; }
+.admin-user-heading h3 { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; margin: 0 0 5px; }
+.admin-user-heading span { font-size: 12px; color: #64715c; }
+.admin-user-icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 13px; background: #eef3e7; flex-shrink: 0; }
+.admin-user-card > button { margin-top: auto; min-height: 44px; }
+.admin-user-email { font-size: 12px; overflow-wrap: anywhere; }
+.admin-user-card .admin-hidden { background: #fff1dc; color: #79551f; }
+.admin-directory-pages { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 20px; }
+.admin-directory-pages span { font-size: 13px; font-variant-numeric: tabular-nums; }
+.admin-user-detail dl { display: grid; grid-template-columns: 1fr 2fr; gap: 10px 18px; margin: 16px 0 25px; font-size: 13px; line-height: 1.6; }
+.admin-user-detail dt { color: #65715e; }
+.admin-user-detail dd { margin: 0; overflow-wrap: anywhere; }
+.admin-user-detail h3 { margin-top: 24px; }
+.admin-section-tabs { margin: 22px 0; }
+.admin-login-card { max-width: 600px; padding: 22px; border-radius: 18px; border: 1px solid #dce5d8; background: #fff; }
+.admin-login-card p { line-height: 1.75; margin-bottom: 16px; font-size: 14px; }
+.admin-login-card > a { display: inline-flex; min-height: 44px; }
+@media (max-width: 1000px) { .admin-user-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) {
+    .admin-user-grid { grid-template-columns: minmax(0, 1fr); }
+    .admin-directory-filters { display: grid; grid-template-columns: 1fr; }
+    .admin-directory-pages { flex-wrap: wrap; }
+    .admin-user-detail dl { grid-template-columns: 1fr; gap: 5px; }
+    .admin-user-detail dd { margin-bottom: 12px; }
+}

@@ -4,7 +4,7 @@
 
 - Register Yandex/VK/Google/X applications, supply credentials as secrets, validate real consent screens and callbacks for each. Code is present; live-provider behavior is not certified by mocked protocol tests.
 - Recruit actual professionals in one neighbourhood. Demo profiles are browser-side read-only examples and never populate production reviews.
-- Assign an operator via `ADMIN_USER_IDS`, review reports and disputed tasks through `/admin`, and define dispute contact and retention/deletion policies. Operators can resume or cancel a disputed task; they cannot manufacture customer-confirmed completion. No automatic arbitration or payments.
+- Finish Google OAuth client setup using README, then use the owner's verified Google account to review users, profiles, reports and disputes through `/admin`. Define dispute contact and retention/deletion policies. The operator can resume or cancel a disputed task, never manufacture customer-confirmed completion. No automatic arbitration or payments.
 - Add public-facing legal/privacy text approved for the pilot's jurisdiction and account deletion/export. Define identity-verification policy before adding any identity badges.
 - Establish production monitoring, D1 backup/restore practice and rate controls at the edge. The MVP already bounds tasks/reports/messages and validates request size; distributed abuse/Sybil resistance needs real traffic evidence.
 

@@ -7,12 +7,15 @@ export const users = sqliteTable("users", {
 });
 export const accounts = sqliteTable("oauth_accounts", {
     id: text("id").primaryKey(), userId: text("user_id").notNull().references(() => users.id), provider: text("provider").notNull(), subject: text("subject").notNull(),
+    email: text("email"), emailVerified: integer("email_verified").notNull().default(0),
 }, t => [uniqueIndex("account_provider_subject").on(t.provider, t.subject)]);
 export const sessions = sqliteTable("sessions", {
     tokenHash: text("token_hash").primaryKey(), userId: text("user_id").notNull().references(() => users.id), expiresAt: text("expires_at").notNull(),
+    authProvider: text("auth_provider"), verifiedEmail: text("verified_email"),
 }, t => [index("session_expiry").on(t.expiresAt)]);
 export const oauthStates = sqliteTable("oauth_states", {
     stateHash: text("state_hash").primaryKey(), browserHash: text("browser_hash").notNull(), provider: text("provider").notNull(), verifier: text("verifier").notNull(), expiresAt: text("expires_at").notNull(),
+    returnTo: text("return_to").notNull().default("/"),
 });
 export const profiles = sqliteTable("profiles", {
     id: text("id").primaryKey().references(() => users.id), category: text("category").notNull(), bio: text("bio").notNull(),
