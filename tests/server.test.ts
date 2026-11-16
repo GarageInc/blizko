@@ -643,3 +643,88 @@ test("admin directory paginates real accounts, escapes search, includes hidden p
         assert.equal((await f.request("admin/users", "GET", undefined, admin.cookie)).status, 403);
     } finally { f.sqlite.close(); }
 });
+
+test("private bidder chats isolate competitors, preserve legacy privacy, and make retries/read cursors safe", async()=>{
+    const f=fixture();try{
+        const customer=await f.identity('chat-customer'), a=await f.professional('chat-a'),b=await f.professional('chat-b'),outsider=await f.identity('chat-outsider');
+        const task=await f.task(customer.cookie,'chat');
+        for(const pro of [a,b])assert.equal((await f.request(`tasks/${task.id}/bids`,'POST',{message:'I can repair the leaking tap',price:1200},pro.cookie)).status,201);
+        const route=`chats/${task.id}/${a.user.id}`;
+        assert.equal((await f.request(route)).status,401);assert.equal((await f.request(route,'GET',undefined,b.cookie)).status,404);assert.equal((await f.request(route,'GET',undefined,outsider.cookie)).status,404);
+        const input={body:'Private price and address',attachmentIds:[],clientId:'safe-retry-message-1'};
+        const first=await f.request(`${route}/messages`,'POST',input,a.cookie);assert.equal(first.status,201);const sent=(await first.json() as any).message;
+        const again=await f.request(`${route}/messages`,'POST',input,a.cookie);assert.equal(again.status,200);assert.equal((await again.json() as any).message.id,sent.id);
+        assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM messages').get()!.n,1);
+        const inbox=await f.request('chats','GET',undefined,customer.cookie);const threads=(await inbox.json() as any).threads;assert.equal(threads.find((t:any)=>t.proId===a.user.id).unread,1);assert.equal(threads.find((t:any)=>t.proId===b.user.id).unread,0);
+        assert.equal((await f.request(`${route}/read`,'POST',{messageId:sent.id},customer.cookie)).status,200);
+        assert.equal((await f.request(`${route}/read`,'POST',{messageId:'another-thread-id'},customer.cookie)).status,400);
+        assert.equal((await f.request(`${route}/messages`,'POST',{body:'',attachmentIds:[],clientId:'empty-message-test'},a.cookie)).status,400);
+        const bids=(await (await f.request(`tasks/${task.id}`,'GET',undefined,customer.cookie)).json() as any).bids;
+        await f.request(`tasks/${task.id}/select`,'POST',{bidId:bids.find((x:any)=>x.proId===b.user.id).id},customer.cookie);
+        const legacy=await f.request(`tasks/${task.id}`,'GET',undefined,b.cookie);assert.deepEqual((await legacy.json() as any).messages,[]);
+        assert.equal((await f.request(`${route}/messages`,'POST',{...input,clientId:'closed-competitor-message'},a.cookie)).status,409);
+        const history=await f.request(route,'GET',undefined,a.cookie);assert.equal((await history.json() as any).canWrite,false);
+    }finally{f.sqlite.close();}
+});
+
+test("chat uploads stay private, enforce file signatures, and cannot be claimed across threads",async()=>{
+    const f=fixture();try{
+        const objects=new Map<string,Uint8Array>();f.env.BUCKET={async put(k:string,v:Uint8Array){objects.set(k,v);},async get(k:string){const bytes=objects.get(k);return bytes?{body:bytes}:null;},async delete(k:string){objects.delete(k);}} as unknown as R2Bucket;
+        const c=await f.identity('file-customer'),a=await f.professional('file-pro'),b=await f.professional('file-other');const task=await f.task(c.cookie,'file');
+        for(const pro of [a,b])await f.request(`tasks/${task.id}/bids`,'POST',{message:'Ready to help with the task'},pro.cookie);
+        const route=`chats/${task.id}/${a.user.id}`;
+        async function upload(bytes:Uint8Array,mime='image/png') {return handleApi(new Request(`http://localhost/api/${route}/attachments`,{method:'POST',headers:{Origin:'http://localhost',Cookie:a.cookie,'Content-Type':mime,'X-File-Name':encodeURIComponent('Чек.png')},body:bytes.slice().buffer}),f.env,false);}
+        assert.equal((await upload(new TextEncoder().encode('<svg/>'))).status,415);
+        assert.equal((await upload(new Uint8Array(8*1024*1024+1))).status,413);
+        const uploaded=await upload(new Uint8Array([137,80,78,71,13,10,26,10,1,2,3]));assert.equal(uploaded.status,201);const file=(await uploaded.json() as any).attachment;
+        assert.equal((await f.request(`attachments/${file.id}`,'GET',undefined,c.cookie)).status,404);
+        assert.equal((await f.request(`attachments/${file.id}`,'GET',undefined,b.cookie)).status,404);
+        assert.equal((await f.request(`chats/${task.id}/${b.user.id}/messages`,'POST',{body:'stolen',attachmentIds:[file.id],clientId:'stolen-file-message'},b.cookie)).status,409);
+        const sent=await f.request(`${route}/messages`,'POST',{body:'Receipt',attachmentIds:[file.id],clientId:'receipt-message-1'},a.cookie);assert.equal(sent.status,201);assert.equal((await sent.json() as any).message.attachments[0].id,file.id);
+        const download=await f.request(`attachments/${file.id}`,'GET',undefined,c.cookie);assert.equal(download.status,200);assert.equal(download.headers.get('Cache-Control'),'private, no-store');assert.equal(download.headers.get('X-Content-Type-Options'),'nosniff');
+        assert.equal((await f.request(`${route}/messages`,'POST',{body:'reuse',attachmentIds:[file.id],clientId:'receipt-message-2'},a.cookie)).status,409);
+    }finally{f.sqlite.close();}
+});
+
+test("quotes are separate immutable proposals; only customer accepts actual bidder and agrees revisions",async()=>{
+    const f=fixture();try{
+        const c=await f.identity('quote-customer'),a=await f.professional('quote-pro'),b=await f.professional('quote-other');const task=await f.task(c.cookie,'quote');
+        await f.request(`tasks/${task.id}/bids`,'POST',{message:'I can help with the task'},a.cookie);const route=`chats/${task.id}/${a.user.id}`;
+        const input={labor:1200,materials:300,travel:200,scope:'Replace kitchen tap and test for leaks',appointmentAt:new Date(Date.now()+86400_000).toISOString()};
+        assert.equal((await f.request(`${route}/quotes`,'POST',input,c.cookie)).status,403);
+        const proposal=await f.request(`${route}/quotes`,'POST',input,a.cookie);assert.equal(proposal.status,201);const quote=(await proposal.json() as any).quote;
+        assert.equal((await f.request(`${route}/quotes/${quote.id}/accept`,'POST',{},b.cookie)).status,404);
+        assert.equal((await f.request(`${route}/quotes/${quote.id}/accept`,'POST',{},a.cookie)).status,403);
+        assert.equal((await f.request(`${route}/quotes/${quote.id}/accept`,'POST',{},c.cookie)).status,200);
+        const revision=await f.request(`${route}/quotes`,'POST',{...input,labor:1500},a.cookie);assert.equal(revision.status,201);
+        const current=(await (await f.request(route,'GET',undefined,c.cookie)).json() as any);assert.equal(current.acceptedQuoteId,quote.id);assert.equal(current.task.proId,a.user.id);
+        assert.equal(current.quotes.find((q:any)=>q.id===quote.id).labor,1200);
+        assert.equal((await f.request(`${route}/quotes/${(await revision.json() as any).quote.id}/accept`,'POST',{},c.cookie)).status,200);
+    }finally{f.sqlite.close();}
+});
+
+test("shared visits reserve real private seats atomically and enforce the published quote window",async()=>{
+    const f=fixture();try{
+        const pro=await f.professional('visit-pro'), a=await f.identity('visit-a'),b=await f.identity('visit-b'),c=await f.identity('visit-c');
+        const start=new Date(Date.now()+86400_000),end=new Date(+start+7200_000);
+        const published=await f.request('visits','POST',{startsAt:start.toISOString(),endsAt:end.toISOString(),capacity:2,individualPrice:1000,sharedPrice:500},pro.cookie);assert.equal(published.status,201);const visitId=(await published.json() as any).id;
+        const draft={title:'Replace a leaking tap',description:'Replace kitchen tap and test the installation',category:'plumbing',lat:55.75,lng:37.61,area:'Private area',visitId,invitedProId:pro.user.id};
+        const first=await f.request('tasks','POST',draft,a.cookie);assert.equal(first.status,201);const task=(await first.json() as any).task;
+        assert.equal(task.visitId,visitId);assert.equal((await f.request(`tasks/${task.id}`,'GET',undefined,b.cookie)).status,404);
+        assert.equal((await f.request('tasks','POST',draft,a.cookie)).status,409);
+        assert.equal((await f.request('tasks','POST',{...draft,category:'electrical'},b.cookie)).status,409);
+        assert.equal((await f.request('tasks','POST',{...draft,lat:50},b.cookie)).status,409);
+        assert.equal((await f.request('tasks','POST',draft,b.cookie)).status,201);
+        assert.equal((await f.request('tasks','POST',draft,c.cookie)).status,409);
+        const reserved=(await (await f.request(`visits?visitId=${visitId}`)).json() as any).visits[0];assert.equal(reserved.remainingPlaces,0);assert.equal(reserved.confirmedCount,0);
+        await f.request(`tasks/${task.id}/bids`,'POST',{message:'I can install this on the shared visit'},pro.cookie);
+        const route=`chats/${task.id}/${pro.user.id}`;const quote={labor:1200,materials:0,travel:500,scope:'Install customer supplied tap',appointmentAt:start.toISOString()};
+        assert.equal((await f.request(`${route}/quotes`,'POST',{...quote,travel:1001},pro.cookie)).status,400);
+        assert.equal((await f.request(`${route}/quotes`,'POST',{...quote,appointmentAt:new Date(+end+1).toISOString()},pro.cookie)).status,400);
+        const proposal=await f.request(`${route}/quotes`,'POST',quote,pro.cookie);assert.equal(proposal.status,201);const offer=(await proposal.json() as any).quote;assert.equal(offer.soloTravelFee,1000);
+        assert.equal((await f.request(`${route}/quotes/${offer.id}/accept`,'POST',{},a.cookie)).status,200);
+        const assigned=(await (await f.request(`visits?visitId=${visitId}`)).json() as any).visits[0];assert.equal(assigned.confirmedCount,1);
+        await f.request(`visits/${visitId}`,'PATCH',{status:'cancelled'},pro.cookie);
+        const agreed=(await (await f.request(route,'GET',undefined,a.cookie)).json() as any);assert.equal(agreed.acceptedQuoteId,offer.id);assert.equal(agreed.quotes[0].travel,500);
+    }finally{f.sqlite.close();}
+});

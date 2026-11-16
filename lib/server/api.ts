@@ -1,9 +1,11 @@
+import { handleChats } from "./chats.ts";
+import { handleVisits } from "./visits.ts";
 import { matchingServiceCategories } from "../services.ts";
 import type { AdminAccount, Bid, Message, Neighborhood, Profile, Review, Task, User } from "./contracts.ts";
 import { ApiError, approximateLocation, assertSameOrigin, categoryField, cookie, database, hash, isLocalDevelopment, json, numberField, readBody, readCookie, textField } from "./core.ts";
 import { createSession, currentUser, isAdminSession, providers, upsertIdentity } from "./auth.ts";
 
-const taskColumns = "t.id,t.customer_id AS customerId,t.pro_id AS proId,t.invited_pro_id AS invitedProId,t.title,t.description,t.category,t.lat,t.lng,t.area,t.budget,t.status,t.created_at AS createdAt";
+const taskColumns = "t.id,t.customer_id AS customerId,t.pro_id AS proId,t.invited_pro_id AS invitedProId,t.visit_id AS visitId,t.accepted_quote_id AS acceptedQuoteId,t.title,t.description,t.category,t.lat,t.lng,t.area,t.budget,t.status,t.created_at AS createdAt";
 const profilePublicColumns = `p.id,p.category,p.price_from AS priceFrom,p.lat,p.lng,p.available,
     COALESCE((SELECT AVG(rating) FROM reviews WHERE pro_id=p.id AND hidden=0),0) AS rating,
     (SELECT COUNT(*) FROM reviews WHERE pro_id=p.id AND hidden=0) AS reviewCount,
@@ -62,6 +64,8 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         return json({ ok: true }, 200, { "Set-Cookie": cookie(request, "blizko_session", "", 0) });
     }
     const user = await currentUser(request, env, development);
+    const chatResponse = await handleChats(request, env, user, path); if (chatResponse) return chatResponse;
+    const visitResponse = await handleVisits(request, env, user, path); if (visitResponse) return visitResponse;
     if (path === "me" && method === "GET") return json({ user, ...(user ? await bidUsage(db, user.id) : { bidsToday: 0, dailyBidLimit: 10 }), isAdmin: await isAdminSession(request, env, user), resetsAt: `${new Date(Date.now() + 86400_000).toISOString().slice(0, 10)}T00:00:00.000Z` });
     if (path === "profiles" && method === "GET") {
         const where = ["p.hidden=0"]; const bindings: (string | number)[] = [];
@@ -166,10 +170,17 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         const invitedProId = input.invitedProId === undefined || input.invitedProId === null ? null : textField(input.invitedProId, 100);
         if (invitedProId === actor.id) throw new ApiError("INVALID_INVITATION");
         if (invitedProId && !await db.prepare("SELECT id FROM profiles WHERE id=? AND hidden=0").bind(invitedProId).first()) throw new ApiError("INVITATION_UNAVAILABLE", 409);
-        const result = await db.prepare(`INSERT INTO tasks(id,customer_id,invited_pro_id,title,description,category,lat,lng,area,budget,status,created_at)
-            SELECT ?,?,?,?,?,?,?,?,?,?,'open',? WHERE (SELECT COUNT(*) FROM tasks WHERE customer_id=? AND created_at>=?)<20
-            AND (? IS NULL OR EXISTS(SELECT 1 FROM profiles WHERE id=? AND hidden=0 AND id<>?))`).bind(id, actor.id, invitedProId, title, description, category, lat, lng, area, budget, now, actor.id, `${now.slice(0, 10)}T00:00:00.000Z`, invitedProId, invitedProId, actor.id).run();
+        const visitId = input.visitId == null ? null : textField(input.visitId,100);
+        const result = await db.prepare(`INSERT INTO tasks(id,customer_id,invited_pro_id,visit_id,title,description,category,lat,lng,area,budget,status,created_at)
+            SELECT ?,?,?,?,?,?,?,?,?,?,?,'open',? WHERE (SELECT COUNT(*) FROM tasks WHERE customer_id=? AND created_at>=?)<20
+            AND (? IS NULL OR EXISTS(SELECT 1 FROM profiles WHERE id=? AND hidden=0 AND id<>?))
+            AND (? IS NULL OR EXISTS(SELECT 1 FROM neighborhood_visits v JOIN profiles p ON p.id=v.pro_id WHERE v.id=? AND v.status='open' AND v.starts_at>? AND v.pro_id=? AND v.category=? AND p.hidden=0
+                AND 6371*acos(min(1,max(-1,sin(radians(v.lat))*sin(radians(?))+cos(radians(v.lat))*cos(radians(?))*cos(radians(v.lng-?)))))<=30
+                AND (SELECT COUNT(*) FROM tasks x WHERE x.visit_id=v.id AND x.status<>'cancelled')<v.capacity
+                AND NOT EXISTS(SELECT 1 FROM tasks x WHERE x.visit_id=v.id AND x.customer_id=? AND x.status<>'cancelled')))`)
+            .bind(id,actor.id,invitedProId,visitId,title,description,category,lat,lng,area,budget,now,actor.id,`${now.slice(0,10)}T00:00:00.000Z`,invitedProId,invitedProId,actor.id,visitId,visitId,now,invitedProId,category,lat,lat,lng,actor.id).run();
         if (!result.meta.changes) {
+            if (visitId) throw new ApiError("VISIT_UNAVAILABLE",409);
             if (invitedProId && !await db.prepare("SELECT id FROM profiles WHERE id=? AND hidden=0").bind(invitedProId).first()) throw new ApiError("INVITATION_UNAVAILABLE", 409);
             throw new ApiError("TASK_LIMIT_REACHED", 429);
         }
@@ -184,7 +195,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
                 const query = `SELECT b.id,b.pro_id AS proId,u.name AS proName,b.price,b.message,b.created_at AS createdAt FROM bids b JOIN users u ON u.id=b.pro_id WHERE b.task_id=?${task.customerId === user.id ? "" : " AND b.pro_id=?"} ORDER BY b.created_at`;
                 bids = (await db.prepare(query).bind(...(task.customerId === user.id ? [id] : [id, user.id])).all<Bid>()).results;
             }
-            if (participant(task, user)) messages = (await db.prepare("SELECT * FROM (SELECT m.id,m.sender_id AS senderId,u.name AS senderName,m.body,m.created_at AS createdAt FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.task_id=? ORDER BY m.created_at DESC,m.id DESC LIMIT 300) ORDER BY createdAt,id").bind(id).all<Message>()).results;
+            if (task.proId && participant(task, user)) messages = (await db.prepare("SELECT * FROM (SELECT m.id,m.sender_id AS senderId,u.name AS senderName,m.body,m.created_at AS createdAt FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.task_id=? AND COALESCE(m.thread_pro_id,?)=? ORDER BY m.created_at DESC,m.id DESC LIMIT 300) ORDER BY createdAt,id").bind(id,task.proId,task.proId).all<Message>()).results;
             const review = user ? await db.prepare("SELECT r.id,u.name AS authorName,r.rating,r.comment,r.created_at AS createdAt,t.category AS taskTitle FROM reviews r JOIN users u ON u.id=r.author_id JOIN tasks t ON t.id=r.task_id WHERE r.task_id=? AND r.hidden=0").bind(id).first<Review>() : null;
             const checkin = participant(task, user) ? await db.prepare("SELECT lat,lng,created_at AS createdAt FROM checkins WHERE task_id=?").bind(id).first() : null;
             return json({ task, bids, messages, review, checkin });

@@ -9,6 +9,8 @@ import { uxWords } from "../lib/client/ux-text";
 import { taskGuidance } from "../lib/client/task-guidance";
 import { createRequestGate } from "../lib/client/request-gate";
 import Modal from "./Modal";
+import ChatPanel from "./ChatPanel";
+import type { ChatDraft } from "../lib/client/chat-text";
 import {
     readTaskDraft,
     writeTaskDraft,
@@ -41,7 +43,11 @@ export default function TaskBoard({
     onProfileSetup,
     onShare,
     drafts,
+    initialChatProId,
+    chatDrafts,
 }: {
+    initialChatProId?: string | null;
+    chatDrafts: Map<string,ChatDraft>;
     t: Text;
     lang: Lang;
     user: User | null;
@@ -60,6 +66,9 @@ export default function TaskBoard({
     onShare: (id: string) => void;
     drafts: TaskDrafts;
 }) {
+    const chatAnchor=useRef<HTMLDivElement>(null);
+    const [chatProId,setChatProId]=useState<string|null>(null);
+    useEffect(()=>setChatProId(initialChatProId||null),[selectedTaskId,initialChatProId]);
     const u = uxWords[lang];
     const d = discoveryWords[lang];
     const [onlyNearby, setOnlyNearby] = useState(true);
@@ -76,6 +85,11 @@ export default function TaskBoard({
         value: Detail;
     } | null>(null);
     const detail = detailCache?.viewer === viewer ? detailCache.value : null;
+    useEffect(()=>{
+        if(!chatProId || !detail)return;
+        const frame=requestAnimationFrame(()=>chatAnchor.current?.scrollIntoView({block:'start'}));
+        return ()=>cancelAnimationFrame(frame);
+    },[chatProId,detail?.task.id]);
     const setDetail = (value: Detail | null) =>
         setDetailCache(value ? { viewer, value } : null);
     const [loadedFeedKey, setLoadedFeedKey] = useState("");
@@ -252,6 +266,7 @@ export default function TaskBoard({
     const task = detail?.task;
     const owner = task?.customerId === user?.id;
     const assigned = task?.proId === user?.id;
+    const chatTarget = chatProId || (user && (assigned || detail?.bids.some(b => b.proId === user.id)) ? user.id : owner ? task?.proId : null);
     const currency = (v: number) =>
         new Intl.NumberFormat(lang, {
             style: "currency",
@@ -721,6 +736,7 @@ export default function TaskBoard({
                                                         </b>
                                                     </div>
                                                     <p>{b.message}</p>
+                                                    {user && <button type="button" className="outline-button" onClick={()=>{setChatProId(b.proId);requestAnimationFrame(()=>chatAnchor.current?.scrollIntoView({block:"start"}));}}>{lang==='ru'?'Обсудить задание':lang==='de'?'Auftrag besprechen':'Discuss task'}</button>}
                                                     {owner &&
                                                         task.status ===
                                                             "open" && (
@@ -942,103 +958,8 @@ export default function TaskBoard({
                                         </span>
                                     </div>
                                 )}
-                                {(owner || assigned) &&
-                                    task.status !== "open" && (
-                                        <div className="detail-section">
-                                            <div className="section-inline">
-                                                <h3>{t.messages}</h3>
-                                                <button
-                                                    className="icon-button"
-                                                    aria-label={t.reload}
-                                                    onClick={() =>
-                                                        void loadDetail(task.id)
-                                                    }
-                                                >
-                                                    <Icon
-                                                        name="refresh"
-                                                        size={18}
-                                                    />
-                                                </button>
-                                            </div>
-                                            <p className="small muted">
-                                                {t.privateChat}
-                                            </p>
-                                            <div className="messages">
-                                                {detail.messages.length ===
-                                                0 ? (
-                                                    <p className="muted small">
-                                                        {t.noMessages}
-                                                    </p>
-                                                ) : (
-                                                    detail.messages.map((m) => (
-                                                        <div
-                                                            key={m.id}
-                                                            className={`chat-message ${m.senderId === user?.id ? "own" : ""}`}
-                                                        >
-                                                            <strong>
-                                                                {m.senderId ===
-                                                                user?.id
-                                                                    ? t.me
-                                                                    : m.senderName}
-                                                            </strong>
-                                                            <p>{m.body}</p>
-                                                            <time>
-                                                                {new Date(
-                                                                    m.createdAt,
-                                                                ).toLocaleTimeString(
-                                                                    lang,
-                                                                    {
-                                                                        hour: "2-digit",
-                                                                        minute: "2-digit",
-                                                                    },
-                                                                )}
-                                                            </time>
-                                                        </div>
-                                                    ))
-                                                )}
-                                            </div>
-                                            <form
-                                                className="inline-form"
-                                                onSubmit={async (e) => {
-                                                    e.preventDefault();
-                                                    if (
-                                                        await action(
-                                                            "messages",
-                                                            { body: message },
-                                                        )
-                                                    )
-                                                        setMessage("");
-                                                }}
-                                            >
-                                                <input
-                                                    value={message}
-                                                    onChange={(e) =>
-                                                        setMessage(
-                                                            e.target.value,
-                                                        )
-                                                    }
-                                                    placeholder={
-                                                        t.messagePlaceholder
-                                                    }
-                                                    aria-label={
-                                                        t.messagePlaceholder
-                                                    }
-                                                    required
-                                                    maxLength={4000}
-                                                />
-                                                <button
-                                                    className="primary-button"
-                                                    disabled={busy}
-                                                    aria-label={t.send}
-                                                >
-                                                    <Icon name="send" />
-                                                </button>
-                                            </form>
-                                            <p className="small muted">
-                                                {t.contactHint}
-                                            </p>
-                                        </div>
-                                    )}
+                                {user && chatTarget &&
+                                    <div ref={chatAnchor} style={{scrollMarginTop:16}}><ChatPanel drafts={chatDrafts} key={`${task.id}:${chatTarget}`} lang={lang} user={user} taskId={task.id} proId={chatTarget} onChanged={()=>{void loadDetail(task.id);onQuota();}} /></div>}
                             </>
                         )}
                     </div>

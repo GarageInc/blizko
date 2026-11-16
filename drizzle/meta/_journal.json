@@ -36,6 +36,20 @@
       "when": 1794729174605,
       "tag": "0004_glamorous_xorn",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1794805540324,
+      "tag": "0005_pale_paladin",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1794805814361,
+      "tag": "0006_greedy_king_bedlam",
+      "breakpoints": true
     }
   ]
 }

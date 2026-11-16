@@ -1,0 +1,30 @@
+// Local-only integration check using real Worker, D1 and R2 bindings.
+import assert from 'node:assert/strict';
+const origin=process.argv[2]||'http://127.0.0.1:5188';
+if(!['localhost','127.0.0.1','[::1]'].includes(new URL(origin).hostname))throw new Error('Loopback development server required');
+async function api(path,method='GET',body,cookie){const response=await fetch(`${origin}/api/${path}`,{method,headers:{Origin:origin,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});return {response,data:await response.json()};}
+assert.equal((await api('auth/providers')).data.demoAvailable,true);
+const c=await api('auth/demo','POST',{role:'customer'}),p=await api('auth/demo','POST',{role:'pro'});
+const customer=c.response.headers.get('set-cookie').split(';')[0],pro=p.response.headers.get('set-cookie').split(';')[0],proId=p.data.user.id;
+assert.equal((await api('profile','PATCH',{name:'Local chat QA',category:'plumbing',bio:'Local-only chat and private storage integration profile.',priceFrom:100,lat:55.75,lng:37.61,area:'Local QA',available:true},pro)).response.status,200);
+const start=new Date(Date.now()+86400_000).toISOString(),end=new Date(Date.now()+90000_000).toISOString();
+const published=await api('visits','POST',{startsAt:start,endsAt:end,capacity:2,individualPrice:1000,sharedPrice:500},pro);assert.equal(published.response.status,201);const visitId=published.data.id;
+const created=await api('tasks','POST',{title:'Local shared visit QA',description:'Local-only shared visit and private file integration test.',category:'plumbing',lat:55.75,lng:37.61,area:'Local QA',invitedProId:proId,visitId},customer);assert.equal(created.response.status,201);const taskId=created.data.task.id;
+assert.equal((await api(`tasks/${taskId}/bids`,'POST',{message:'Local test proposal for the shared visit',price:1700},pro)).response.status,201);
+const path=`chats/${taskId}/${proId}`;
+const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBz8AAAAASUVORK5CYII=','base64');
+const upload=await fetch(`${origin}/api/${path}/attachments`,{method:'POST',headers:{Origin:origin,Cookie:pro,'Content-Type':'image/png','X-File-Name':encodeURIComponent('receipt.png')},body:bytes});assert.equal(upload.status,201);const file=(await upload.json()).attachment;
+assert.equal((await api(`attachments/${file.id}`,'GET',undefined,customer)).response.status,404);
+const message={body:'Photo receipt from local QA',attachmentIds:[file.id],clientId:crypto.randomUUID()};
+const sent=await api(`${path}/messages`,'POST',message,pro);assert.equal(sent.response.status,201);assert.equal((await api(`${path}/messages`,'POST',message,pro)).data.message.id,sent.data.message.id);
+const download=await fetch(`${origin}${file.url}`,{headers:{Cookie:customer}});assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),bytes);assert.equal(download.headers.get('Cache-Control'),'private, no-store');
+assert.equal((await fetch(`${origin}${file.url}`)).status,401);
+const inbox=(await api('chats','GET',undefined,customer)).data;assert.equal(inbox.threads.find(t=>t.taskId===taskId).unread,1);
+assert.equal((await api(`${path}/read`,'POST',{messageId:sent.data.message.id},customer)).response.status,200);
+const quote=await api(`${path}/quotes`,'POST',{labor:1200,materials:0,travel:500,scope:'Local-only fixed quote for a shared visit',appointmentAt:start},pro);assert.equal(quote.response.status,201);
+assert.equal((await api(`${path}/quotes/${quote.data.quote.id}/accept`,'POST',{},customer)).response.status,200);
+const agreement=(await api(path,'GET',undefined,customer)).data;assert.equal(agreement.acceptedQuoteId,quote.data.quote.id);assert.equal(agreement.task.status,'assigned');assert.equal(agreement.messages[0].attachments[0].id,file.id);
+await api(`visits/${visitId}`,'PATCH',{status:'cancelled'},pro);
+assert.equal((await api(path,'GET',undefined,customer)).data.acceptedQuoteId,quote.data.quote.id);
+for(const cookie of [customer,pro])await api('auth/logout','POST',{},cookie);
+console.log(JSON.stringify({status:'passed',runtime:'HTTP Worker/D1/R2',checks:'visit,reservation,private bid,photo upload,private download,retry deduplication,inbox,read cursor,quote,acceptance,cancellation preserves agreement'}));

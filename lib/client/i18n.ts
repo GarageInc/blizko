@@ -675,6 +675,7 @@ export function detectLanguage(): Lang {
     return "en";
 }
 export function errorText(code: string, t: Text): string {
+    if (/VISIT_UNAVAILABLE/.test(code)) return t.invitationError;
     if (/INVITATION/.test(code)) return t.invitationError;
     if (/BID_LIMIT|BID_QUOTA/.test(code)) return t.limit;
     if (/UNAUTHORIZED|AUTH_REQUIRED/.test(code)) return t.unauthorized;
