@@ -60,3 +60,13 @@ test('assignment, completion request and customer confirmation atomically notify
  const history=(await (await f.request(`chats/${task.id}/${p.user.id}`,'GET',undefined,c.cookie)).json() as any).messages;assert.deepEqual(history.map((m:any)=>m.kind).sort(),['completion_requested','task_assigned','task_completed']);
  }finally{f.sqlite.close();}
 });
+
+test('reading a chat clears matching notification events without clearing another bidder conversation',async()=>{
+ const f=fixture();try{const c=await f.identity('read-c'),a=await f.professional('read-a'),b=await f.professional('read-b'),task=await f.task(c.cookie);
+ for(const pro of[a,b])await f.request(`tasks/${task.id}/bids`,'POST',{message:'Ready to help with the work'},pro.cookie);
+ await f.request('notifications/read','POST',{taskId:task.id},c.cookie);
+ const send=async(pro:typeof a)=>{const r=await f.request(`chats/${task.id}/${pro.user.id}/messages`,'POST',{body:'Please check these details',clientId:crypto.randomUUID()},pro.cookie);return(await r.json() as any).message;};
+ const ma=await send(a);await send(b);assert.equal((await(await f.request('notifications','GET',undefined,c.cookie)).json() as any).unread,2);
+ await f.request(`chats/${task.id}/${a.user.id}/read`,'POST',{messageId:ma.id},c.cookie);assert.equal((await(await f.request('notifications','GET',undefined,c.cookie)).json() as any).unread,1);
+ }finally{f.sqlite.close();}
+});

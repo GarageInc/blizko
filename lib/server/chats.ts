@@ -113,7 +113,10 @@ export async function handleChats(request:Request,env:Cloudflare.Env,user:User|n
     const input=await readBody(request);
     if(action==='read'){
         const row=await db.prepare(`SELECT m.id,m.created_at AS createdAt FROM messages m JOIN tasks t ON t.id=m.task_id WHERE ${threadCondition} AND m.id=?`).bind(taskId,proId,textField(input.messageId,100)).first<{id:string;createdAt:string}>();if(!row)throw new ApiError('INVALID_CURSOR');
-        await db.prepare('INSERT INTO chat_reads(id,task_id,pro_id,user_id,last_read_at,last_read_id) VALUES(?,?,?,?,?,?) ON CONFLICT(task_id,pro_id,user_id) DO UPDATE SET last_read_at=excluded.last_read_at,last_read_id=excluded.last_read_id WHERE excluded.last_read_at>chat_reads.last_read_at OR (excluded.last_read_at=chat_reads.last_read_at AND excluded.last_read_id>chat_reads.last_read_id)').bind(crypto.randomUUID(),taskId,proId,user.id,row.createdAt,row.id).run();return json({ok:true});
+        await db.batch([
+            db.prepare('INSERT INTO chat_reads(id,task_id,pro_id,user_id,last_read_at,last_read_id) VALUES(?,?,?,?,?,?) ON CONFLICT(task_id,pro_id,user_id) DO UPDATE SET last_read_at=excluded.last_read_at,last_read_id=excluded.last_read_id WHERE excluded.last_read_at>chat_reads.last_read_at OR (excluded.last_read_at=chat_reads.last_read_at AND excluded.last_read_id>chat_reads.last_read_id)').bind(crypto.randomUUID(),taskId,proId,user.id,row.createdAt,row.id),
+            db.prepare(`UPDATE notification_outbox SET read_at=? WHERE user_id=? AND task_id=? AND read_at IS NULL AND EXISTS(SELECT 1 FROM messages m WHERE m.task_id=? AND m.thread_pro_id=? AND (notification_outbox.id=m.id||':'||? OR notification_outbox.id=m.id||':notification') AND (m.created_at<? OR (m.created_at=? AND m.id<=?)))`).bind(new Date().toISOString(),user.id,taskId,taskId,proId,user.id,row.createdAt,row.createdAt,row.id)
+        ]);return json({ok:true});
     }
     if(action==='messages'){
         const clientId=textField(input.clientId,100);if(!/^[\w-]{8,100}$/.test(clientId))throw new ApiError('INVALID_INPUT');
