@@ -24,6 +24,9 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
     return (
         <html lang="ru">
+            <head>
+                <link rel="preload" href="/fonts/golos-text-variable.ttf" as="font" type="font/ttf" crossOrigin="anonymous" />
+            </head>
             <body>
                 {children}
                 <PwaSetup />
