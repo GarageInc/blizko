@@ -1,5 +1,5 @@
 // Offline fallback only. Never cache API responses, private messages or account pages.
-const CACHE = 'blizko-offline-v1';
+const CACHE = 'blizko-offline-v2';
 self.addEventListener('install', event => {
     event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/offline.html', '/icons/icon-192.png'])));
 });

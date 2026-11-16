@@ -6,7 +6,7 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f5f6f7",
+  "background_color": "#ffffff",
   "theme_color": "#ffffff",
   "categories": ["lifestyle", "utilities"],
   "icons": [

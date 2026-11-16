@@ -105,10 +105,10 @@ export default function LocalMap({
             markers.current.clearLayers();
             L.circle(center, {
                 radius: 900,
-                color: "#72855b",
+                color: "#9c956e",
                 weight: 1,
                 dashArray: "5 8",
-                fillColor: "#cbdc9a",
+                fillColor: "#ffdc35",
                 fillOpacity: 0.07,
                 interactive: false,
             }).addTo(markers.current);
@@ -192,7 +192,7 @@ export default function LocalMap({
                     radius: 11,
                     color: "#fff",
                     weight: 2,
-                    fillColor: "#75937c",
+                    fillColor: "#797979",
                     fillOpacity: 0.95,
                 })
                     .addTo(markers.current)
@@ -243,11 +243,6 @@ export default function LocalMap({
                     {t.mapUnavailable}
                 </div>
             )}
-            <div className="map-heading">
-                <span className="map-kicker">{exampleMode ? examples.badge : "BLIZKO MAP"}</span>
-                <h3>{exampleMode ? examples.mapTitle : t.mapTitle}</h3>
-                <p>{exampleMode ? examples.generated : t.mapSubtitle}</p>
-            </div>
             <div className="map-key">
                 <span>
                     <i className="dot dark" />

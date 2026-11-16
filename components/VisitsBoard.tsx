@@ -136,7 +136,7 @@ export default function VisitsBoard({ lang, user, profile, center, category = "a
         } catch (e) { if ((e as Error).name !== "AbortError") setNotice(t.shareFailed); }
     }
     return <section className="visits-board" aria-labelledby="visits-title">
-        <header className="visits-header"><div><p className="visits-eyebrow"><Icon name="pin" size={16} /> BLIZKO · {t.title}</p><h2 id="visits-title">{t.intro}</h2><p>{t.explain}</p></div><button className="primary-button" onClick={() => { if (!user) onAuth(); else { setEditing(true); setError(""); } }}><Icon name="plus" size={18} />{t.publish}</button></header>
+        <header className="visits-header"><div><p className="visits-eyebrow"><Icon name="pin" size={16} /> {t.title}</p><h2 id="visits-title">{t.intro}</h2><p>{t.explain}</p></div><button className="primary-button" onClick={() => { if (!user) onAuth(); else { setEditing(true); setError(""); } }}><Icon name="plus" size={18} />{t.publish}</button></header>
         <div className="visits-toolbar"><div className="visits-tabs"><button aria-pressed={!mine} onClick={() => { setMine(false); setVisitId(""); }}>{t.nearby}</button>{user && <button aria-pressed={mine} onClick={() => { setMine(true); setVisitId(""); }}>{t.mine}</button>}</div><button className="visits-refresh" disabled={loading} onClick={() => void load()}><Icon name="refresh" size={16} />{t.refresh}</button></div>
         {notice && <p className="visits-notice" role="status">{notice}</p>}
         {error && <div className="visits-error" role="alert"><p>{errorLabel(error)}</p>{!editing && <button onClick={() => void load()}>{t.retry}</button>}</div>}

@@ -771,7 +771,7 @@ export default function Marketplace() {
                         <Icon name="pin" size={25} />
                     </span>
                     {t.brand}
-                    <span className="brand-period">.</span>
+
                 </a>
                 {tab === "pros" && <button className="mobile-area-button" onClick={() => setModal("area")} aria-label={`${t.changeArea}: ${cityName}, ${areaName}`}>
                     <Icon name="pin" size={16} /><span>{areaName || cityName}</span><Icon name="chevron" size={13} />
@@ -838,45 +838,8 @@ export default function Marketplace() {
                     <>
                         <section className="hero">
                             <div className="hero-copy">
-                                <p className="eyebrow">
-                                    <span className="tiny-star">✳</span>
-                                    {t.eyebrow}
-                                </p>
-                                <h1>
-                                    {t.nearby}
-                                    <svg
-                                        className="hero-scribble"
-                                        width="72"
-                                        height="68"
-                                        viewBox="0 0 72 68"
-                                        fill="none"
-                                        aria-hidden="true"
-                                    >
-                                        <path
-                                            d="m10 51 34-34M33 6l15 7 11-3M52 43l15-5M27 62l9-14"
-                                            stroke="currentColor"
-                                            strokeWidth="3"
-                                            strokeLinecap="round"
-                                        />
-                                    </svg>
-                                </h1>
+                                <h1>{t.nearby}</h1>
                                 <p className="hero-subtitle">{u.searchHelp}</p>
-                            </div>
-                            <div className="hero-side">
-                                <span className="zero">
-                                    0<span>%</span>
-                                </span>
-                                <div>
-                                    <h3>{t.free}</h3>
-                                    <p>{t.freeSub}</p>
-                                    <button onClick={() => setModal("pricing")}>
-                                        {t.future}
-                                        <Icon name="arrow" size={15} />
-                                    </button>
-                                </div>
-                                <span className="hero-stamp">
-                                    <Icon name="leaf" size={26} />
-                                </span>
                             </div>
                         </section>
                         <div className="search-and-create">
@@ -937,7 +900,7 @@ export default function Marketplace() {
                                     className="search-submit"
                                     aria-label={t.find}
                                 >
-                                    <Icon name="arrow" size={22} />
+                                    <span>{t.find}</span><Icon name="arrow" size={20} />
                                 </button>
                             </form>
                             <button
@@ -946,23 +909,15 @@ export default function Marketplace() {
                                     requireAuth("create", undefined, null);
                                 }}
                             >
-                                <span className="create-plus">
-                                    <Icon name="plus" size={24} />
-                                </span>
-                                <span>
-                                    <strong>{t.create}</strong>
-                                    <small>{t.createSub}</small>
-                                </span>
-                                <Icon name="arrow" size={19} />
+                                <Icon name="plus" size={20} />
+                                <strong>{t.create}</strong>
                             </button>
                         </div>
                         <div className="task-suggestions" aria-label={d.popular}>
                             <span>{d.popular}</span>
                             {taskSuggestions[lang].map((task) => (
                                 <button key={task.category} onClick={() => navigate({ q: task.title, category: task.category })}>
-                                    <Icon name={task.category} size={16} />
                                     {task.title}
-                                    <Icon name="arrow" size={13} />
                                 </button>
                             ))}
                         </div>
@@ -996,14 +951,39 @@ export default function Marketplace() {
                                     </button>
                                 ))}
                             </div>
-                            <button
-                                className="my-tasks-link"
-                                onClick={() => setTab("mine")}
-                            >
-                                <Icon name="bag" size={17} />
-                                {t.myTasks}
-                                {me.user && <span className="count">↗</span>}
-                            </button>
+                        <div className="results-toolbar" id="discovery-filters">
+                            <div className="toggle-filters">
+                                <label className="switch-label">
+                                    <input
+                                        type="checkbox"
+                                        checked={onlyAvailable}
+                                        onChange={(e) =>
+                                            setOnlyAvailable(e.target.checked)
+                                        }
+                                    />
+                                    <span className="switch" />
+                                    {t.available}
+                                    <i className="dot sage" />
+                                </label>
+                                <label className="work-filter">
+                                    <input
+                                        type="checkbox"
+                                        checked={onlyVerified}
+                                        onChange={(e) =>
+                                            setOnlyVerified(e.target.checked)
+                                        }
+                                    />
+                                    <Icon name="shield" size={17} />
+                                    <span className="filter-long">
+                                        {t.verified}
+                                    </span>
+                                    <span className="filter-short">
+                                        {u.confirmedShort}
+                                    </span>
+                                </label>
+                            </div>
+
+                            </div>
                         </div>
                     </>
                 )}
@@ -1050,39 +1030,6 @@ export default function Marketplace() {
                                 </button>
                             </div>
                         )}
-                        <div className="results-toolbar" id="discovery-filters">
-                            <div className="toggle-filters">
-                                <label className="switch-label">
-                                    <input
-                                        type="checkbox"
-                                        checked={onlyAvailable}
-                                        onChange={(e) =>
-                                            setOnlyAvailable(e.target.checked)
-                                        }
-                                    />
-                                    <span className="switch" />
-                                    {t.available}
-                                    <i className="dot sage" />
-                                </label>
-                                <label className="work-filter">
-                                    <input
-                                        type="checkbox"
-                                        checked={onlyVerified}
-                                        onChange={(e) =>
-                                            setOnlyVerified(e.target.checked)
-                                        }
-                                    />
-                                    <Icon name="shield" size={17} />
-                                    <span className="filter-long">
-                                        {t.verified}
-                                    </span>
-                                    <span className="filter-short">
-                                        {u.confirmedShort}
-                                    </span>
-                                </label>
-                            </div>
-
-                            </div>
                         {(search || category !== "all" || onlyAvailable || onlyVerified) && (
                             <div className="active-filter-bar" aria-label={d.activeFilters}>
                                 {search && <button aria-label={`${t.reset}: ${search}`} onClick={() => navigate({ q: "" })}>{search}<Icon name="close" size={14} /></button>}
@@ -1103,7 +1050,7 @@ export default function Marketplace() {
 
                         {exampleMode && (
                             <aside className="example-catalog-notice" aria-label={examples.title}>
-                                <div><span className="example-badge">{examples.badge}</span><strong>{examples.title}</strong><span className="mobile-demo-copy">{mobileWords.demo}</span><p>{examples.notice}</p></div>
+                                <div><span className="example-badge">{examples.badge}</span><p>{examples.notice}</p></div>
                             </aside>
                         )}
                         {!exampleMode && examplesLoaded && !loadError && !profiles.length && (
@@ -1161,16 +1108,12 @@ export default function Marketplace() {
                                             {t.loading}
                                         </div>
                                     ) : shown.length ? (
-                                        shown.map((p, i) => (
+                                        shown.map((p) => (
                                             <article
                                                 className={`pro-card ${selected === p.id ? "selected" : ""}`}
                                                 data-example={p.demonstration || undefined}
                                                 key={p.id}
-                                                style={{
-                                                    animationDelay: `${i * 60}ms`,
-                                                }}
                                             >
-                                                {p.demonstration && <span className="example-badge card-example-badge">{examples.badge}</span>}
                                                 <div className="pro-main">
                                                     <button
                                                         className="avatar-button"
@@ -1197,6 +1140,7 @@ export default function Marketplace() {
                                                                     {p.name}
                                                                 </h3>
                                                             </button>
+                                                            {p.demonstration && <span className="example-badge card-example-badge">{examples.badge}</span>}
                                                             {!p.demonstration && p.completedCount >
                                                                 0 && (
                                                                 <Icon
@@ -1444,23 +1388,6 @@ export default function Marketplace() {
                         onShare={(id) => void shareLink("task", id)}
                     />
                     </>
-                )}
-                {tab === "pros" && (
-                    <section className="bottom-strip">
-                        <div className="bottom-copy">
-                            <span className="bottom-icon">
-                                <Icon name="message" size={24} />
-                            </span>
-                            <p>
-                                <strong>{t.direct}</strong>
-                                <span>{t.contactHint}</span>
-                            </p>
-                        </div>
-                        <button onClick={() => setModal("how")}>
-                            {t.how}
-                            <Icon name="arrow" size={18} />
-                        </button>
-                    </section>
                 )}
             </main>
             <footer>
