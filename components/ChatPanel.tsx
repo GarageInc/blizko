@@ -5,6 +5,7 @@ import type { Lang } from "../lib/client/i18n";
 import { api, ApiError, isUncertain } from "../lib/client/api";
 import { chatWords, chatEventText, chatErrorText, type ChatAttachment, type ChatDetail, type ChatMessage, type ChatQuote, type ChatDraft, type ChatDraftUpload, type ChatOutgoing } from "../lib/client/chat-text";
 import Icon from "./Icon";
+import {useServerDraft} from "../lib/client/use-server-draft";
 import "./chat.css";
 
 interface Props { lang: Lang; user: User; taskId: string; proId: string; onChanged?: () => void; onDraftChange?: () => void; drafts?: Map<string, ChatDraft> }
@@ -67,6 +68,15 @@ function ChatSession({ lang, user, taskId, proId, onChanged, onDraftChange, draf
     changed.current = onChanged;
     const lastRead = useRef<string | null>(null);
     const reading = useRef(false);
+    const serverDraft=useServerDraft(`chat:${taskId}:${proId}`,body||uploads.length||pendingSend.current||Object.keys(quoteDraft).length||pendingQuote.current?{
+        body,uploads:uploads.filter(u=>u.state==='ready'&&u.attachment).map(u=>({key:u.key,attachment:u.attachment,name:u.file.name,type:u.file.type})),pendingSend:pendingSend.current,quote:quoteDraft,pendingQuote:pendingQuote.current
+    }:null,value=>{
+        if(typeof value.body==='string')setBody(value.body.slice(0,4000));
+        if(value.quote&&typeof value.quote==='object'&&!Array.isArray(value.quote)){setQuoteDraft(value.quote as Record<string,string>);setShowQuote(Object.keys(value.quote).length>0);}
+        if(value.pendingSend&&typeof value.pendingSend==='object'){pendingSend.current=value.pendingSend as Outgoing;setSendFailed(true);}
+        if(value.pendingQuote&&typeof value.pendingQuote==='object'){pendingQuote.current=value.pendingQuote as NonNullable<ChatDraft['pendingQuote']>;setActionError(w.actionError);}
+        if(Array.isArray(value.uploads))setUploads(value.uploads.filter(u=>u&&typeof u==='object'&&u.attachment&&typeof u.name==='string').slice(0,4).map(u=>({key:u.key,file:new File([],u.name,{type:u.type}),state:'ready' as const,attachment:u.attachment})));
+    },Boolean(saved));
     useEffect(() => {
         if (!drafts) return;
         if (body || uploads.length || pendingSend.current || Object.keys(quoteDraft).length || pendingQuote.current) drafts.set(draftKey, { body, uploads, pendingSend: pendingSend.current,quote:Object.keys(quoteDraft).length?quoteDraft:undefined,pendingQuote:pendingQuote.current });
@@ -281,8 +291,11 @@ function ChatSession({ lang, user, taskId, proId, onChanged, onDraftChange, draf
         ...detail.messages.map((message) => ({ kind: "message" as const, id: message.id, at: message.createdAt, message })),
         ...detail.quotes.map((quote) => ({ kind: "quote" as const, id: quote.id, at: quote.createdAt, quote })),
     ].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) : [];
-    const draftLocked = sending || sendFailed;
+    const draftLocked = sending || sendFailed || serverDraft.status==='loading';
     return <section className="bz-chat" aria-label={w.private}>
+        {serverDraft.status==='loading'&&<p role="status">{w.loading}</p>}
+        {(serverDraft.status==='error'||serverDraft.status==='conflict')&&<p role="alert" className="bz-chat-error">{lang==='ru'?(serverDraft.status==='conflict'?'Черновик изменён в другой вкладке. Скопируйте текст перед обновлением.':'Черновик пока не сохранён. Проверьте подключение.') :lang==='de'?'Entwurf nicht gespeichert. Verbindung oder andere Tabs prüfen.':'Draft not saved. Check your connection or other tabs.'}{serverDraft.status==='error'&&<button type="button" onClick={serverDraft.retry}>{w.retry}</button>}</p>}
+
         <header className="bz-chat-header">
             <span className="bz-chat-avatar" aria-hidden="true">{detail?.peer.avatarUrl ? <img src={detail.peer.avatarUrl} alt="" width={44} height={44} referrerPolicy="no-referrer" /> : <Icon name="message" size={23} />}</span>
             <div><p className="bz-chat-eyebrow"><Icon name="shield" size={12} />{w.private}</p><h3>{detail?.peer.name || w.loading}</h3>{detail && <p className="bz-chat-task">{detail.task.title}</p>}</div>
@@ -322,7 +335,7 @@ function ChatSession({ lang, user, taskId, proId, onChanged, onDraftChange, draf
             void markRead();
         }}>{w.newMessages}<Icon name="arrow" size={16} /></button>}
         {detail?.visit && <div className="bz-visit-window"><Icon name="clock" size={17} /><div><strong>{w.visitWindow}</strong><p>{new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).formatRange(new Date(detail.visit.startsAt), new Date(detail.visit.endsAt))}</p></div></div>}
-        {detail?.canQuote && <div className="bz-quote-tools"><button type="button" className="bz-quote-toggle" aria-expanded={showQuote} onClick={() => setShowQuote((open) => !open)}><Icon name={showQuote ? "close" : "plus"} size={18} />{showQuote ? w.closeQuote : w.newQuote}</button></div>}
+        {detail?.canQuote && <div className="bz-quote-tools"><button type="button" className="bz-quote-toggle" aria-expanded={showQuote} disabled={serverDraft.status==='loading'} onClick={() => setShowQuote((open) => !open)}><Icon name={showQuote ? "close" : "plus"} size={18} />{showQuote ? w.closeQuote : w.newQuote}</button></div>}
         {showQuote && detail?.canQuote && <form className="bz-quote-form" onChange={event=>setQuoteDraft(Object.fromEntries(new FormData(event.currentTarget)) as Record<string,string>)} onSubmit={async (event) => {
             event.preventDefault();
             const form = event.currentTarget;

@@ -1,3 +1,5 @@
+import { browserDevice, deviceCookie } from "./device.ts";
+import { handleDrafts } from "./drafts.ts";
 import { handleLocations } from "./locations.ts";
 import { notificationStatement, taskEventStatements, handleNotifications } from "./notifications.ts";
 import { handleTaskPhotos } from "./task-photos.ts";
@@ -65,16 +67,23 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     }
     if (path === "auth/logout" && method === "POST") {
         await readBody(request);
-        const token = readCookie(request, "blizko_session");
-        if (token) await db.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await hash(token)).run();
-        return json({ ok: true }, 200, { "Set-Cookie": cookie(request, "blizko_session", "", 0) });
+        const actor=await currentUser(request,env,development),token=readCookie(request,"blizko_session"),device=await browserDevice(request);
+        const writes:D1PreparedStatement[]=[];
+        if(token)writes.push(db.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await hash(token)));
+        if(actor){
+            writes.push(device.setCookie?db.prepare("DELETE FROM push_subscriptions WHERE user_id=?").bind(actor.id):db.prepare("DELETE FROM push_subscriptions WHERE user_id=? AND (device_hash=? OR device_hash IS NULL)").bind(actor.id,device.hash));
+            if(!device.setCookie)writes.push(db.prepare("DELETE FROM user_drafts WHERE user_id=? AND device_hash=?").bind(actor.id,device.hash));
+        }
+        if(writes.length)await db.batch(writes);
+        const response=json({ok:true});response.headers.append('Set-Cookie',cookie(request,'blizko_session','',0));response.headers.append('Set-Cookie',cookie(request,deviceCookie,'',0));return response;
     }
     const user = await currentUser(request, env, development);
     const notificationResponse = await handleNotifications(request,env,user,path); if(notificationResponse) return notificationResponse;
     const photoResponse = await handleTaskPhotos(request,env,user,path); if(photoResponse) return photoResponse;
+    const draftResponse=await handleDrafts(request,env,user,path);if(draftResponse)return draftResponse;
     const chatResponse = await handleChats(request, env, user, path); if (chatResponse) return chatResponse;
     const visitResponse = await handleVisits(request, env, user, path); if (visitResponse) return visitResponse;
-    if (path === "me" && method === "GET") return json({ user, ...(user ? await bidUsage(db, user.id) : { bidsToday: 0, dailyBidLimit: 10 }), isAdmin: await isAdminSession(request, env, user), resetsAt: `${new Date(Date.now() + 86400_000).toISOString().slice(0, 10)}T00:00:00.000Z` });
+    if (path === "me" && method === "GET") {const device=user?await browserDevice(request):null;return json({user,...(user?await bidUsage(db,user.id):{bidsToday:0,dailyBidLimit:10}),isAdmin:await isAdminSession(request,env,user),resetsAt:`${new Date(Date.now()+86400_000).toISOString().slice(0,10)}T00:00:00.000Z`},200,device?.setCookie?{'Set-Cookie':device.setCookie}:{});}
     if (path === "profiles" && method === "GET") {
         const where = ["p.hidden=0"]; const bindings: (string | number)[] = [];
         if (url.searchParams.get("profileId")) { where.push("p.id=?"); bindings.push(textField(url.searchParams.get("profileId"), 100)); }

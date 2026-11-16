@@ -10,5 +10,6 @@ export async function runMaintenance(env:Cloudflare.Env){
     }
     await db.prepare("UPDATE tasks SET status='cancelled' WHERE status='open' AND visit_id IS NOT NULL AND reservation_expires_at IS NOT NULL AND reservation_expires_at<=?").bind(new Date().toISOString()).run();
     await db.prepare('DELETE FROM notification_outbox WHERE read_at IS NOT NULL AND created_at<?').bind(new Date(Date.now()-90*86400_000).toISOString()).run();
+    await db.prepare("DELETE FROM user_drafts WHERE updated_at<?").bind(new Date(Date.now()-7*86400_000).toISOString()).run();
     const delivery=await deliverNotifications(env,2);return {removed,...delivery};
 }

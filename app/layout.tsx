@@ -3,9 +3,13 @@ import "./globals.css";
 import PwaSetup from "../components/PwaSetup";
 
 export const metadata: Metadata = {
-    title: "Близко — хороший мастер совсем рядом",
+    metadataBase: new URL("https://blizko-garageinc.givinghotel8.chatgpt.site"),
+    title: "Близко — поиск мастеров и задания на ремонт",
+    alternates: { canonical: "/" },
+    openGraph: { type: "website", locale: "ru_RU", siteName: "Близко", url: "/", title: "Близко — поиск мастеров и задания на ремонт", description: "Сантехника, электрика и мелкий ремонт: поиск исполнителей, обсуждение задачи и согласование сметы." },
+    twitter: { card: "summary", title: "Близко — поиск мастеров и задания на ремонт", description: "Опишите задачу, сравните отклики и согласуйте смету с мастером." },
     description:
-        "Найдите мастера по отзывам и подтверждённым работам на карте. Без комиссии и посредников.",
+        "Сантехника, электрика и мелкий ремонт: найдите исполнителя по области поиска, опишите задачу и согласуйте смету в Близко.",
     icons: { icon: "/favicon.svg", apple: "/icons/apple-touch-icon.png" },
     manifest: "/manifest.webmanifest",
     appleWebApp: { capable: true, statusBarStyle: "default", title: "Близко" },
@@ -28,6 +32,7 @@ export default function RootLayout({
                 <link rel="preload" href="/fonts/golos-text-variable.ttf" as="font" type="font/ttf" crossOrigin="anonymous" />
             </head>
             <body>
+                <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ "@context": "https://schema.org", "@type": "WebSite", name: "Близко", url: "https://blizko-garageinc.givinghotel8.chatgpt.site/", inLanguage: "ru" }) }} />
                 {children}
                 <PwaSetup />
             </body>

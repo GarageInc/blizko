@@ -4,7 +4,7 @@ export class ApiError extends Error {
     constructor(code: string, status = 400) { super(code); this.code = code; this.status = status; }
 }
 export function json(data: unknown, status = 200, headers: HeadersInit = {}) {
-    return Response.json(data, { status, headers: { "Cache-Control": "no-store", ...headers } });
+    return Response.json(data, { status, headers: { "Cache-Control": "no-store", "X-Robots-Tag":"noindex, nofollow", ...headers } });
 }
 export function textField(value: unknown, max: number, min = 1): string {
     if (typeof value !== "string" || value.trim().length < min || value.trim().length > max) throw new ApiError("INVALID_INPUT");

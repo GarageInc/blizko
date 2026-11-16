@@ -1,5 +1,5 @@
 // Offline fallback only. Never cache API responses, private messages or account pages.
-const CACHE = 'blizko-offline-v3';
+const CACHE = 'blizko-offline-v4';
 self.addEventListener('install', event => {
     event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/offline.html', '/icons/icon-192.png'])).then(() => typeof self.skipWaiting === 'function' ? self.skipWaiting() : undefined));
 });
@@ -26,7 +26,17 @@ self.addEventListener('notificationclick', event => {
     const url = new URL(path, self.location.origin);
     if (url.origin !== self.location.origin) return;
     event.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(async windows => {
-        for (const client of windows) if (new URL(client.url).origin === self.location.origin) { await client.navigate(url.href); return client.focus(); }
+        const app=windows.filter(client=>{const current=new URL(client.url);return current.origin===self.location.origin&&current.pathname==='/';}).sort((a,b)=>Number(b.visibilityState==='visible')-Number(a.visibilityState==='visible'))[0];
+        if(app){
+            const handled=await new Promise(resolve=>{
+                const channel=new MessageChannel();let timer;
+                const finish=value=>{clearTimeout(timer);channel.port1.close();channel.port2.close();resolve(value);};
+                timer=setTimeout(()=>finish(false),1000);
+                channel.port1.onmessage=event=>finish(event.data?.handled===true);
+                try{app.postMessage({type:'BLIZKO_OPEN_TASK',path:url.pathname+url.search},[channel.port2]);}catch{finish(false);}
+            });
+            if(handled)return app.focus();
+        }
         return clients.openWindow(url.href);
     }));
 });

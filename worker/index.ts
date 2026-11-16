@@ -34,6 +34,10 @@ const worker = {
     }
     const response = await runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx));
     if (request.method !== "GET" && response.ok && env.DB) ctx.waitUntil(deliverNotifications(env).catch(() => { console.error(JSON.stringify({operation:"push.dispatch",code:"PUSH_DISPATCH_FAILED"})); }));
+    const url=new URL(request.url);
+    if(url.pathname==='/admin'||url.pathname.startsWith('/api/')||url.pathname.startsWith('/auth/')||url.pathname.includes('with-chatgpt')||(url.pathname==='/'&&url.search)){
+      const privateResponse=new Response(response.body,response);privateResponse.headers.set('X-Robots-Tag','noindex, nofollow');if(!privateResponse.headers.get('Cache-Control')?.includes('no-store'))privateResponse.headers.set('Cache-Control','no-store');return privateResponse;
+    }
     return response;
   },
 };

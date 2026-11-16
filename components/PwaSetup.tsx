@@ -1,5 +1,6 @@
 "use client";
 import { useEffect } from "react";
+import { registerServiceWorker } from "../lib/client/service-worker";
 import { installController, type InstallPrompt } from "../lib/client/pwa-install";
 export default function PwaSetup() {
     useEffect(() => {
@@ -22,7 +23,7 @@ export default function PwaSetup() {
             process.env.NODE_ENV === "production" &&
             "serviceWorker" in navigator
         ) {
-            navigator.serviceWorker.register("/sw.js").catch(() => {
+            registerServiceWorker().catch(() => {
                 /* Installation is optional; the online app remains usable. */
             });
         }
