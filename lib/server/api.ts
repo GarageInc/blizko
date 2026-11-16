@@ -1,3 +1,6 @@
+import { handleLocations } from "./locations.ts";
+import { notificationStatement, taskEventStatements, handleNotifications } from "./notifications.ts";
+import { handleTaskPhotos } from "./task-photos.ts";
 import { handleChats } from "./chats.ts";
 import { handleVisits } from "./visits.ts";
 import { matchingServiceCategories } from "../services.ts";
@@ -5,8 +8,9 @@ import type { AdminAccount, Bid, Message, Neighborhood, Profile, Review, Task, U
 import { ApiError, approximateLocation, assertSameOrigin, categoryField, cookie, database, hash, isLocalDevelopment, json, numberField, readBody, readCookie, textField } from "./core.ts";
 import { createSession, currentUser, isAdminSession, providers, upsertIdentity } from "./auth.ts";
 
-const taskColumns = "t.id,t.customer_id AS customerId,t.pro_id AS proId,t.invited_pro_id AS invitedProId,t.visit_id AS visitId,t.accepted_quote_id AS acceptedQuoteId,t.title,t.description,t.category,t.lat,t.lng,t.area,t.budget,t.status,t.created_at AS createdAt";
-const profilePublicColumns = `p.id,p.category,p.price_from AS priceFrom,p.lat,p.lng,p.available,
+const taskColumns = "t.id,t.customer_id AS customerId,t.pro_id AS proId,t.invited_pro_id AS invitedProId,t.visit_id AS visitId,t.accepted_quote_id AS acceptedQuoteId,t.reservation_expires_at AS reservationExpiresAt,t.replacement_task_id AS replacementTaskId,t.replaces_task_id AS replacesTaskId,t.preferred_time AS preferredTime,t.title,t.description,t.category,t.lat,t.lng,t.area,t.budget,t.status,t.created_at AS createdAt";
+const availabilityPredicate="p.available=1 AND p.availability_updated_at>=strftime('%Y-%m-%dT%H:%M:%fZ','now','-7 days')";
+const profilePublicColumns = `p.id,p.category,p.price_from AS priceFrom,p.lat,p.lng,CASE WHEN ${availabilityPredicate} THEN 1 ELSE 0 END AS available,p.availability_updated_at AS availabilityUpdatedAt,p.service_radius_km AS serviceRadiusKm,
     COALESCE((SELECT AVG(rating) FROM reviews WHERE pro_id=p.id AND hidden=0),0) AS rating,
     (SELECT COUNT(*) FROM reviews WHERE pro_id=p.id AND hidden=0) AS reviewCount,
     (SELECT COUNT(*) FROM tasks WHERE pro_id=p.id AND status='completed' AND hidden=0) AS completedCount,
@@ -32,6 +36,7 @@ function profileResult(profile: Profile, anonymous = false): Profile {
 }
 function participant(task: Task, user: User | null) { return Boolean(user && (task.customerId === user.id || task.proId === user.id)); }
 async function loadTask(db: D1Database, id: string, viewer: User | null): Promise<Task> {
+    await db.prepare("UPDATE tasks SET status='cancelled' WHERE id=? AND status='open' AND reservation_expires_at IS NOT NULL AND reservation_expires_at<=?").bind(id,new Date().toISOString()).run();
     const task = await db.prepare(`SELECT ${taskColumns} FROM tasks t WHERE t.id=? AND t.hidden=0`).bind(id).first<Task>();
     if (!task || (task.invitedProId && (!viewer || (task.customerId !== viewer.id && task.invitedProId !== viewer.id)))) throw new ApiError("NOT_FOUND", 404);
     return task;
@@ -48,6 +53,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     if (!["GET", "POST", "PATCH", "DELETE"].includes(method)) throw new ApiError("METHOD_NOT_ALLOWED", 405);
     if (method !== "GET") assertSameOrigin(request);
     if (path === "auth/providers" && method === "GET") return json({ providers: providers(env, request, development), demoAvailable: isLocalDevelopment(request, development), chatgptAvailable: env.SITES_AUTH_ENABLED === "true" || isLocalDevelopment(request, development) });
+    if(path === "locations") return handleLocations(request);
     const db = database(env);
     if (path === "auth/demo" && method === "POST") {
         if (!isLocalDevelopment(request, development)) throw new ApiError("NOT_FOUND", 404);
@@ -64,6 +70,8 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         return json({ ok: true }, 200, { "Set-Cookie": cookie(request, "blizko_session", "", 0) });
     }
     const user = await currentUser(request, env, development);
+    const notificationResponse = await handleNotifications(request,env,user,path); if(notificationResponse) return notificationResponse;
+    const photoResponse = await handleTaskPhotos(request,env,user,path); if(photoResponse) return photoResponse;
     const chatResponse = await handleChats(request, env, user, path); if (chatResponse) return chatResponse;
     const visitResponse = await handleVisits(request, env, user, path); if (visitResponse) return visitResponse;
     if (path === "me" && method === "GET") return json({ user, ...(user ? await bidUsage(db, user.id) : { bidsToday: 0, dailyBidLimit: 10 }), isAdmin: await isAdminSession(request, env, user), resetsAt: `${new Date(Date.now() + 86400_000).toISOString().slice(0, 10)}T00:00:00.000Z` });
@@ -84,7 +92,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
                 where.push(categoryCondition); bindings.push(...matches);
             }
         }
-        if (url.searchParams.get("available") === "true") where.push("p.available=1");
+        if (url.searchParams.get("available") === "true") where.push(availabilityPredicate);
         const outerWhere: string[] = []; const outerBindings: number[] = [];
         if (url.searchParams.get("verified") === "true") outerWhere.push("completedCount>0");
         let distanceProjection = ""; const projectionBindings: number[] = [];
@@ -128,9 +136,9 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     }
     if (path === "profile/neighborhood" && method === "GET") {
         const actor = requireUser(user);
-        const neighborhood = await db.prepare(`SELECT own.category,30 AS radiusKm,
-            (SELECT COUNT(*) FROM profiles p WHERE p.id<>own.id AND p.hidden=0 AND p.category=own.category AND ${neighborhoodDistance("p")}<=30) AS nearbyPros,
-            (SELECT COUNT(*) FROM tasks t WHERE t.hidden=0 AND t.status='open' AND t.category=own.category AND t.customer_id<>own.id AND (t.invited_pro_id IS NULL OR t.invited_pro_id=own.id) AND ${neighborhoodDistance("t")}<=30) AS openTasks
+        const neighborhood = await db.prepare(`SELECT own.category,own.service_radius_km AS radiusKm,
+            (SELECT COUNT(*) FROM profiles p WHERE p.id<>own.id AND p.hidden=0 AND p.category=own.category AND ${neighborhoodDistance("p")}<=own.service_radius_km) AS nearbyPros,
+            (SELECT COUNT(*) FROM tasks t WHERE t.hidden=0 AND t.status='open' AND (t.reservation_expires_at IS NULL OR t.reservation_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) AND t.category=own.category AND t.customer_id<>own.id AND (t.invited_pro_id IS NULL OR t.invited_pro_id=own.id) AND ${neighborhoodDistance("t")}<=own.service_radius_km) AS openTasks
             FROM profiles own WHERE own.id=?`).bind(actor.id).first<Neighborhood>();
         return json({ neighborhood });
     }
@@ -139,9 +147,11 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         const name = textField(input.name, 100); const category = categoryField(input.category); const bio = textField(input.bio, 2000, 10);
         const priceFrom = numberField(input.priceFrom, 0, 10_000_000); const { lat, lng } = approximateLocation(input.lat, input.lng); const area = textField(input.area, 120);
         if (typeof input.available !== "boolean") throw new ApiError("INVALID_INPUT");
+        const serviceRadiusKm=input.serviceRadiusKm===undefined?null:numberField(input.serviceRadiusKm,1,100);
+        if(serviceRadiusKm!==null&&!Number.isInteger(serviceRadiusKm))throw new ApiError("INVALID_INPUT");
         await db.batch([
             db.prepare("UPDATE users SET name=?,role='pro' WHERE id=?").bind(name, actor.id),
-            db.prepare("INSERT INTO profiles(id,category,bio,price_from,lat,lng,area,available) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET category=excluded.category,bio=excluded.bio,price_from=excluded.price_from,lat=excluded.lat,lng=excluded.lng,area=excluded.area,available=excluded.available").bind(actor.id, category, bio, priceFrom, lat, lng, area, input.available ? 1 : 0),
+            db.prepare("INSERT INTO profiles(id,category,bio,price_from,lat,lng,area,available,availability_updated_at,service_radius_km) VALUES(?,?,?,?,?,?,?,?,?,COALESCE(?,30)) ON CONFLICT(id) DO UPDATE SET category=excluded.category,bio=excluded.bio,price_from=excluded.price_from,lat=excluded.lat,lng=excluded.lng,area=excluded.area,available=excluded.available,availability_updated_at=excluded.availability_updated_at,service_radius_km=COALESCE(?,profiles.service_radius_km)").bind(actor.id, category, bio, priceFrom, lat, lng, area, input.available ? 1 : 0,new Date().toISOString(),serviceRadiusKm,serviceRadiusKm),
         ]);
         return json({ id: actor.id, user: { ...actor, name, role: "pro" } });
     }
@@ -150,11 +160,11 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         if (user) { where.push("(t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?)"); values.push(user.id, user.id); }
         else where.push("t.invited_pro_id IS NULL");
         if (url.searchParams.get("mine") === "true") { const actor = requireUser(user); where.push("(t.customer_id=? OR t.pro_id=? OR t.invited_pro_id=? OR EXISTS(SELECT 1 FROM bids WHERE task_id=t.id AND pro_id=?))"); values.push(actor.id, actor.id, actor.id, actor.id); }
-        else where.push("t.status='open'");
+        else where.push("t.status='open' AND (t.reservation_expires_at IS NULL OR t.reservation_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now'))");
         if (url.searchParams.get("category")) { where.push("t.category=?"); values.push(categoryField(url.searchParams.get("category"))); }
         if (url.searchParams.get("nearby") === "true") {
             const actor = requireUser(user);
-            where.push(`EXISTS(SELECT 1 FROM profiles own WHERE own.id=? AND ${neighborhoodDistance("t")}<=30)`);
+            where.push(`EXISTS(SELECT 1 FROM profiles own WHERE own.id=? AND ${neighborhoodDistance("t")}<=own.service_radius_km)`);
             values.push(actor.id);
             if (url.searchParams.get("mine") !== "true") {
                 where.push("t.customer_id<>?"); values.push(actor.id);
@@ -167,19 +177,28 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         const actor = requireUser(user); const input = await readBody(request); const id = crypto.randomUUID(); const now = new Date().toISOString();
         const title = textField(input.title, 140, 5); const description = textField(input.description, 4000, 10); const category = categoryField(input.category);
         const { lat, lng } = approximateLocation(input.lat, input.lng); const area = textField(input.area, 120); const budget = price(input.budget);
+        const clientId = textField(input.clientId,100,8);
+        const preferredTime = input.preferredTime == null ? null : textField(input.preferredTime,120,0);
+        const requestHash = await hash(JSON.stringify([title,description,category,lat,lng,area,budget,input.invitedProId??null,input.visitId??null,preferredTime]));
+        const retry = await db.prepare("SELECT id,request_hash AS requestHash FROM tasks WHERE customer_id=? AND client_id=?").bind(actor.id,clientId).first<{id:string;requestHash:string}>();
+        if(retry){if(retry.requestHash!==requestHash)throw new ApiError("IDEMPOTENCY_CONFLICT",409);return json({task:await loadTask(db,retry.id,user)});}
         const invitedProId = input.invitedProId === undefined || input.invitedProId === null ? null : textField(input.invitedProId, 100);
         if (invitedProId === actor.id) throw new ApiError("INVALID_INVITATION");
         if (invitedProId && !await db.prepare("SELECT id FROM profiles WHERE id=? AND hidden=0").bind(invitedProId).first()) throw new ApiError("INVITATION_UNAVAILABLE", 409);
         const visitId = input.visitId == null ? null : textField(input.visitId,100);
-        const result = await db.prepare(`INSERT INTO tasks(id,customer_id,invited_pro_id,visit_id,title,description,category,lat,lng,area,budget,status,created_at)
-            SELECT ?,?,?,?,?,?,?,?,?,?,?,'open',? WHERE (SELECT COUNT(*) FROM tasks WHERE customer_id=? AND created_at>=?)<20
+        const inserted = db.prepare(`INSERT INTO tasks(id,customer_id,invited_pro_id,visit_id,title,description,category,lat,lng,area,budget,status,created_at,client_id,request_hash,preferred_time,reservation_expires_at)
+            SELECT ?,?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,CASE WHEN ? IS NOT NULL THEN min(?,(SELECT starts_at FROM neighborhood_visits WHERE id=?)) ELSE NULL END WHERE (SELECT COUNT(*) FROM tasks WHERE customer_id=? AND created_at>=?)<20
             AND (? IS NULL OR EXISTS(SELECT 1 FROM profiles WHERE id=? AND hidden=0 AND id<>?))
             AND (? IS NULL OR EXISTS(SELECT 1 FROM neighborhood_visits v JOIN profiles p ON p.id=v.pro_id WHERE v.id=? AND v.status='open' AND v.starts_at>? AND v.pro_id=? AND v.category=? AND p.hidden=0
                 AND 6371*acos(min(1,max(-1,sin(radians(v.lat))*sin(radians(?))+cos(radians(v.lat))*cos(radians(?))*cos(radians(v.lng-?)))))<=30
-                AND (SELECT COUNT(*) FROM tasks x WHERE x.visit_id=v.id AND x.status<>'cancelled')<v.capacity
-                AND NOT EXISTS(SELECT 1 FROM tasks x WHERE x.visit_id=v.id AND x.customer_id=? AND x.status<>'cancelled')))`)
-            .bind(id,actor.id,invitedProId,visitId,title,description,category,lat,lng,area,budget,now,actor.id,`${now.slice(0,10)}T00:00:00.000Z`,invitedProId,invitedProId,actor.id,visitId,visitId,now,invitedProId,category,lat,lat,lng,actor.id).run();
+                AND (SELECT COUNT(*) FROM tasks x WHERE x.visit_id=v.id AND x.status<>'cancelled' AND (x.status<>'open' OR (x.hidden=0 AND COALESCE(x.reservation_expires_at,v.starts_at)>?)))<v.capacity
+                AND NOT EXISTS(SELECT 1 FROM tasks x WHERE x.visit_id=v.id AND x.customer_id=? AND x.status<>'cancelled' AND (x.status<>'open' OR (x.hidden=0 AND COALESCE(x.reservation_expires_at,v.starts_at)>?))))) ON CONFLICT(customer_id,client_id) DO NOTHING`)
+            .bind(id,actor.id,invitedProId,visitId,title,description,category,lat,lng,area,budget,now,clientId,requestHash,preferredTime,visitId,new Date(Date.now()+86400_000).toISOString(),visitId,actor.id,`${now.slice(0,10)}T00:00:00.000Z`,invitedProId,invitedProId,actor.id,visitId,visitId,now,invitedProId,category,lat,lat,lng,now,actor.id,now);
+        const writes=[inserted];if(invitedProId)writes.push(notificationStatement(db,invitedProId,id,"invitation",id,{sql:"EXISTS(SELECT 1 FROM tasks WHERE id=?)",bindings:[id]}));
+        const [result]=await db.batch(writes);
         if (!result.meta.changes) {
+            const concurrent=await db.prepare("SELECT id,request_hash AS requestHash FROM tasks WHERE customer_id=? AND client_id=?").bind(actor.id,clientId).first<{id:string;requestHash:string}>();
+            if(concurrent){if(concurrent.requestHash!==requestHash)throw new ApiError("IDEMPOTENCY_CONFLICT",409);return json({task:await loadTask(db,concurrent.id,user)});}
             if (visitId) throw new ApiError("VISIT_UNAVAILABLE",409);
             if (invitedProId && !await db.prepare("SELECT id FROM profiles WHERE id=? AND hidden=0").bind(invitedProId).first()) throw new ApiError("INVITATION_UNAVAILABLE", 409);
             throw new ApiError("TASK_LIMIT_REACHED", 429);
@@ -195,7 +214,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
                 const query = `SELECT b.id,b.pro_id AS proId,u.name AS proName,b.price,b.message,b.created_at AS createdAt FROM bids b JOIN users u ON u.id=b.pro_id WHERE b.task_id=?${task.customerId === user.id ? "" : " AND b.pro_id=?"} ORDER BY b.created_at`;
                 bids = (await db.prepare(query).bind(...(task.customerId === user.id ? [id] : [id, user.id])).all<Bid>()).results;
             }
-            if (task.proId && participant(task, user)) messages = (await db.prepare("SELECT * FROM (SELECT m.id,m.sender_id AS senderId,u.name AS senderName,m.body,m.created_at AS createdAt FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.task_id=? AND COALESCE(m.thread_pro_id,?)=? ORDER BY m.created_at DESC,m.id DESC LIMIT 300) ORDER BY createdAt,id").bind(id,task.proId,task.proId).all<Message>()).results;
+            if (task.proId && participant(task, user)) messages = (await db.prepare("SELECT * FROM (SELECT m.id,m.sender_id AS senderId,u.name AS senderName,m.body,m.created_at AS createdAt FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.task_id=? AND COALESCE(m.thread_pro_id,?)=? AND COALESCE(m.kind,'text')='text' ORDER BY m.created_at DESC,m.id DESC LIMIT 300) ORDER BY createdAt,id").bind(id,task.proId,task.proId).all<Message>()).results;
             const review = user ? await db.prepare("SELECT r.id,u.name AS authorName,r.rating,r.comment,r.created_at AS createdAt,t.category AS taskTitle FROM reviews r JOIN users u ON u.id=r.author_id JOIN tasks t ON t.id=r.task_id WHERE r.task_id=? AND r.hidden=0").bind(id).first<Review>() : null;
             const checkin = participant(task, user) ? await db.prepare("SELECT lat,lng,created_at AS createdAt FROM checkins WHERE task_id=?").bind(id).first() : null;
             return json({ task, bids, messages, review, checkin });
@@ -223,11 +242,12 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
             if (!pro) throw new ApiError("PROFILE_REQUIRED", 403);
             const message = textField(input.message, 2000, 5); const amount = price(input.price); const bidId = crypto.randomUUID();
             // One statement owns the quota decision and write. No read-then-increment race.
-            const result = await db.prepare(`INSERT INTO bids(id,task_id,pro_id,price,message,created_at,created_day)
+            const bidInsert = db.prepare(`INSERT INTO bids(id,task_id,pro_id,price,message,created_at,created_day)
                 SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND status='open' AND hidden=0 AND customer_id<>? AND (invited_pro_id IS NULL OR invited_pro_id=?))
                 AND EXISTS(SELECT 1 FROM profiles WHERE id=? AND hidden=0)
                 AND (SELECT COUNT(*) FROM bids WHERE pro_id=? AND created_day=?) < COALESCE((SELECT daily_bid_limit FROM entitlements WHERE user_id=? AND expires_at>?),10)
-                ON CONFLICT(task_id,pro_id) DO NOTHING`).bind(bidId, id, actor.id, amount, message, now, now.slice(0, 10), id, actor.id, actor.id, actor.id, actor.id, now.slice(0, 10), actor.id, now).run();
+                ON CONFLICT(task_id,pro_id) DO NOTHING`).bind(bidId, id, actor.id, amount, message, now, now.slice(0, 10), id, actor.id, actor.id, actor.id, actor.id, now.slice(0, 10), actor.id, now);
+            const [result]=await db.batch([bidInsert,notificationStatement(db,task.customerId,id,"bid",bidId,{sql:"EXISTS(SELECT 1 FROM bids WHERE id=?)",bindings:[bidId]})]);
             const existing = await db.prepare("SELECT id FROM bids WHERE task_id=? AND pro_id=?").bind(id, actor.id).first<{ id: string }>();
             if (existing) return json({ id: existing.id, ...(await bidUsage(db, actor.id)) }, result.meta.changes ? 201 : 200);
             if ((await loadTask(db, id, user)).status !== "open") throw new ApiError("INVALID_STATE", 409);
@@ -237,27 +257,57 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         if (action === "select") {
             if (task.customerId !== actor.id) throw new ApiError("FORBIDDEN", 403);
             const bidId = textField(input.bidId, 100);
-            const result = await db.prepare("UPDATE tasks SET pro_id=(SELECT pro_id FROM bids WHERE id=? AND task_id=?),status='assigned' WHERE id=? AND customer_id=? AND status='open' AND hidden=0 AND EXISTS(SELECT 1 FROM bids b JOIN profiles p ON p.id=b.pro_id WHERE b.id=? AND b.task_id=? AND p.hidden=0 AND (tasks.invited_pro_id IS NULL OR tasks.invited_pro_id=b.pro_id))").bind(bidId, id, id, actor.id, bidId, id).run();
+            const update = db.prepare("UPDATE tasks SET pro_id=(SELECT pro_id FROM bids WHERE id=? AND task_id=?),status='assigned' WHERE id=? AND customer_id=? AND status='open' AND hidden=0 AND (reservation_expires_at IS NULL OR reservation_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) AND EXISTS(SELECT 1 FROM bids b JOIN profiles p ON p.id=b.pro_id WHERE b.id=? AND b.task_id=? AND p.hidden=0 AND (tasks.invited_pro_id IS NULL OR tasks.invited_pro_id=b.pro_id))").bind(bidId, id, id, actor.id, bidId, id);
+            const [result]=await db.batch([update,...taskEventStatements(db,id,actor.id,"task_assigned",now)]);
             if (!result.meta.changes) throw new ApiError("INVALID_STATE", 409);
             return json({ task: await loadTask(db, id, user) });
         }
-        if (action === "complete" || action === "confirm" || action === "dispute" || action === "cancel") {
+        if (action === "replace") {
+            if(task.customerId!==actor.id)throw new ApiError("FORBIDDEN",403);
+            const clientId=textField(input.clientId,100,8), reason=textField(input.reason,2000,5);
+            const requestHash=await hash(JSON.stringify(["replace",id,reason]));
+            const existing=await db.prepare("SELECT id,request_hash AS requestHash FROM tasks WHERE customer_id=? AND client_id=?").bind(actor.id,clientId).first<{id:string;requestHash:string}>();
+            if(existing){if(existing.requestHash!==requestHash)throw new ApiError("IDEMPOTENCY_CONFLICT",409);return json({task:await loadTask(db,existing.id,user)});}
+            const replacementId=crypto.randomUUID();
+            const writes=[db.prepare(`INSERT INTO tasks(id,customer_id,title,description,category,lat,lng,area,budget,status,created_at,client_id,request_hash,replaces_task_id,preferred_time)
+                SELECT ?,customer_id,title,description,category,lat,lng,area,budget,'open',?,?,?,?,preferred_time FROM tasks
+                WHERE id=? AND customer_id=? AND hidden=0 AND replacement_task_id IS NULL AND status IN ('open','assigned','completion_requested','cancelled')
+                AND (SELECT COUNT(*) FROM tasks WHERE customer_id=? AND created_at>=?)<20
+                ON CONFLICT DO NOTHING`).bind(replacementId,now,clientId,requestHash,id,id,actor.id,actor.id,`${now.slice(0,10)}T00:00:00.000Z`),
+                db.prepare("UPDATE tasks SET status='cancelled',replacement_task_id=?,replacement_reason=? WHERE id=? AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND replaces_task_id=?)").bind(replacementId,reason,id,replacementId,id)];
+            const peers=(await db.prepare("SELECT pro_id AS id FROM bids WHERE task_id=? UNION SELECT invited_pro_id FROM tasks WHERE id=? AND invited_pro_id IS NOT NULL").bind(id,id).all<{id:string}>()).results;
+            for(const peer of peers){const eventId=crypto.randomUUID();writes.push(db.prepare("INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,kind) SELECT ?,?,?,?,?,?,'task_replaced' WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND replaces_task_id=?)").bind(eventId,id,peer.id,actor.id,"task_replaced",now,replacementId,id),notificationStatement(db,peer.id,id,"task_replaced",eventId,{sql:"EXISTS(SELECT 1 FROM messages WHERE id=?)",bindings:[eventId]}));}
+            const [result]=await db.batch(writes);
+            if(!result.meta.changes){const retry=await db.prepare("SELECT id,request_hash AS requestHash FROM tasks WHERE customer_id=? AND client_id=?").bind(actor.id,clientId).first<{id:string;requestHash:string}>();if(retry){if(retry.requestHash!==requestHash)throw new ApiError("IDEMPOTENCY_CONFLICT",409);return json({task:await loadTask(db,retry.id,user)});}throw new ApiError(task.replacementTaskId?"ALREADY_REPLACED":"INVALID_STATE",409);}
+            return json({task:await loadTask(db,replacementId,user)},201);
+        }
+        if(action === "cancel" || action === "decline"){
+            if(action==="decline" ? task.invitedProId!==actor.id : task.customerId!==actor.id)throw new ApiError("FORBIDDEN",403);
+            if(task.status==="cancelled")return json({task});
+            const allowed=action==="decline"?"'open'":"'open','assigned','completion_requested'";
+            const writes=[db.prepare(`UPDATE tasks SET status='cancelled' WHERE id=? AND hidden=0 AND status IN (${allowed}) AND ${action==="decline"?"invited_pro_id":"customer_id"}=?`).bind(id,actor.id)];
+            const peers=action==="decline"?[{id:task.customerId,proId:actor.id}]:(await db.prepare("SELECT pro_id AS id,pro_id AS proId FROM bids WHERE task_id=? UNION SELECT invited_pro_id,invited_pro_id FROM tasks WHERE id=? AND invited_pro_id IS NOT NULL").bind(id,id).all<{id:string;proId:string}>()).results;
+            let firstEvent:string|null=null;
+            for(const peer of peers){const eventId=crypto.randomUUID();writes.push(db.prepare(`INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,kind) SELECT ?,?,?,?,?,?,'task_cancelled' WHERE ${firstEvent?"EXISTS(SELECT 1 FROM messages WHERE id=?)":"changes()>0"}`).bind(eventId,id,peer.proId,actor.id,"task_cancelled",now,...(firstEvent?[firstEvent]:[])),notificationStatement(db,peer.id,id,"task_cancelled",eventId,{sql:"EXISTS(SELECT 1 FROM messages WHERE id=?)",bindings:[eventId]}));firstEvent??=eventId;}
+            const [result]=await db.batch(writes);if(!result.meta.changes)throw new ApiError("INVALID_STATE",409);
+            return json({task:await loadTask(db,id,user)});
+        }
+        if (action === "complete" || action === "confirm" || action === "dispute") {
             if (!participant(task, actor)) throw new ApiError("FORBIDDEN", 403);
-            let result: D1Result;
+            let transition: D1PreparedStatement;
             if (action === "complete") {
                 if (task.proId !== actor.id) throw new ApiError("FORBIDDEN", 403);
-                result = await db.prepare("UPDATE tasks SET status='completion_requested' WHERE id=? AND pro_id=? AND status='assigned' AND hidden=0").bind(id, actor.id).run();
+                transition = db.prepare("UPDATE tasks SET status='completion_requested' WHERE id=? AND pro_id=? AND status='assigned' AND hidden=0").bind(id, actor.id);
             } else if (action === "confirm") {
                 if (task.customerId !== actor.id) throw new ApiError("FORBIDDEN", 403);
                 if (input.shareApproximateLocation !== undefined && typeof input.shareApproximateLocation !== "boolean") throw new ApiError("INVALID_INPUT");
-                result = await db.prepare("UPDATE tasks SET status='completed',completed_at=?,share_location=? WHERE id=? AND customer_id=? AND status='completion_requested' AND hidden=0").bind(now, input.shareApproximateLocation === true ? 1 : 0, id, actor.id).run();
+                transition = db.prepare("UPDATE tasks SET status='completed',completed_at=?,share_location=? WHERE id=? AND customer_id=? AND status='completion_requested' AND hidden=0").bind(now, input.shareApproximateLocation === true ? 1 : 0, id, actor.id);
             } else if (action === "dispute") {
                 const reason = textField(input.reason, 2000, 5);
-                result = await db.prepare("UPDATE tasks SET status='disputed',dispute_reason=? WHERE id=? AND (customer_id=? OR pro_id=?) AND status IN ('assigned','completion_requested') AND hidden=0").bind(reason, id, actor.id, actor.id).run();
-            } else {
-                if (task.customerId !== actor.id) throw new ApiError("FORBIDDEN", 403);
-                result = await db.prepare("UPDATE tasks SET status='cancelled' WHERE id=? AND customer_id=? AND status='open' AND hidden=0").bind(id, actor.id).run();
-            }
+                transition = db.prepare("UPDATE tasks SET status='disputed',dispute_reason=? WHERE id=? AND (customer_id=? OR pro_id=?) AND status IN ('assigned','completion_requested') AND hidden=0").bind(reason, id, actor.id, actor.id);
+            } else { throw new ApiError("INVALID_STATE",409); }
+            const kind=action==="complete"?"completion_requested":action==="confirm"?"task_completed":"task_disputed";
+            const [result]=await db.batch([transition,...taskEventStatements(db,id,actor.id,kind,now)]);
             if (!result.meta.changes) throw new ApiError("INVALID_STATE", 409);
             return json({ task: await loadTask(db, id, user) });
         }
@@ -273,11 +323,8 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         }
         if (action === "messages") {
             if (!participant(task, actor) || !task.proId) throw new ApiError("FORBIDDEN", 403);
-            const body = textField(input.body, 4000); const messageId = crypto.randomUUID();
-            const result = await db.prepare(`INSERT INTO messages(id,task_id,sender_id,body,created_at)
-                SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM messages WHERE sender_id=? AND created_at>?)<60`).bind(messageId, id, actor.id, body, now, actor.id, new Date(Date.now() - 60_000).toISOString()).run();
-            if (!result.meta.changes) throw new ApiError("RATE_LIMITED", 429);
-            return json({ message: { id: messageId, senderId: actor.id, senderName: actor.name, body, createdAt: now } }, 201);
+            const delegated=new Request(request.url,{method:"POST",headers:request.headers,body:JSON.stringify({...input,clientId:textField(input.clientId,100)})});
+            return (await handleChats(delegated,env,user,`chats/${id}/${task.proId}/messages`))!;
         }
         if (action === "checkin") {
             if (task.proId !== actor.id) throw new ApiError("FORBIDDEN", 403);
@@ -307,6 +354,16 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     if (path.startsWith("admin/")) {
         const actor = requireUser(user);
         if (!await isAdminSession(request, env, actor)) throw new ApiError("FORBIDDEN", 403);
+        if(path === "admin/pilot" && method === "GET") {
+            const metrics=await db.prepare(`SELECT
+                (SELECT COUNT(*) FROM profiles WHERE hidden=0) AS professionals,
+                (SELECT COUNT(*) FROM tasks WHERE hidden=0) AS requests,
+                (SELECT COUNT(*) FROM tasks WHERE hidden=0 AND status='completed') AS completed,
+                (SELECT COUNT(*) FROM tasks WHERE hidden=0 AND status='open' AND (reservation_expires_at IS NULL OR reservation_expires_at>?)) AS waiting,
+                (SELECT ROUND(AVG((julianday((SELECT MIN(b.created_at) FROM bids b WHERE b.task_id=t.id))-julianday(t.created_at))*1440),1) FROM tasks t WHERE t.hidden=0 AND EXISTS(SELECT 1 FROM bids b WHERE b.task_id=t.id)) AS firstReplyMinutes,
+                (SELECT COUNT(*) FROM tasks t WHERE t.hidden=0 AND EXISTS(SELECT 1 FROM quote_acceptances a WHERE a.task_id=t.id)) AS agreed`).bind(new Date().toISOString()).first();
+            return json({metrics});
+        }
         if (path === "admin/users" && method === "GET") {
             const page = url.searchParams.has("page") ? numberField(Number(textField(url.searchParams.get("page"), 10)), 1, 10000) : 1;
             if (!Number.isInteger(page)) throw new ApiError("INVALID_INPUT");
@@ -357,7 +414,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
             if (input.resolution === "hide") {
                 const table = ({ profile: "profiles", task: "tasks", review: "reviews" } as Record<string, string>)[report.targetType];
                 if (!table) throw new ApiError("INVALID_INPUT");
-                statements.push(db.prepare(`UPDATE ${table} SET hidden=1 WHERE id=?`).bind(report.targetId));
+                statements.push(db.prepare(`UPDATE ${table} SET hidden=1${table==="tasks"?",status=CASE WHEN status='open' THEN 'cancelled' ELSE status END":""} WHERE id=?`).bind(report.targetId));
             }
             await db.batch(statements); return json({ ok: true });
         }
@@ -369,7 +426,14 @@ export async function handleApi(request: Request, env: Cloudflare.Env, developme
     try { const response = await dispatch(request, env, development, requestId); response.headers.set("X-Request-Id", requestId); return response; }
     catch (error) {
         const known = error instanceof ApiError; const code = known ? error.code : "INTERNAL_ERROR"; const status = known ? error.status : 500;
-        if (status >= 500) console.error(JSON.stringify({ operation: "api", requestId, status, code }));
+        if (status >= 500) {
+            const segments=new URL(request.url).pathname.split("/").filter(Boolean);
+            const allowed=new Set(["api","auth","me","profiles","profile","tasks","bids","messages","select","complete","confirm","dispute","cancel","replace","decline","review","checkin","reports","admin","chats","attachments","quotes","accept","visits","notifications","photos","locations","task-photos","pilot","subscriptions","read"]);
+            const operation=segments.map(part=>allowed.has(part)?part:":id").join("/");
+            const name=error instanceof Error?(/^D1_ERROR\b/.test(error.message)?"D1_ERROR":/^R2_ERROR\b/.test(error.message)?"R2_ERROR":error.name):"UnknownError";
+            const errorClass=["TypeError","RangeError","SyntaxError","D1_ERROR","R2_ERROR"].includes(name)?name:"InternalError";
+            console.error(JSON.stringify({operation,method:request.method,requestId,status,code,errorClass}));
+        }
         return json({ error: { code }, requestId }, status, { "X-Request-Id": requestId });
     }
 }

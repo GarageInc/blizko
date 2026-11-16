@@ -1,0 +1,22 @@
+name: Pilot maintenance
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: pilot-maintenance
+  cancel-in-progress: false
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Retry queued delivery and remove abandoned private uploads
+        env:
+          BLIZKO_MAINTENANCE_TOKEN: ${{ secrets.BLIZKO_MAINTENANCE_TOKEN }}
+        run: |
+          test -n "$BLIZKO_MAINTENANCE_TOKEN"
+          curl --fail --silent --show-error --max-time 45 --request POST \
+            --header "Authorization: Bearer $BLIZKO_MAINTENANCE_TOKEN" \
+            https://blizko-garageinc.givinghotel8.chatgpt.site/api/maintenance

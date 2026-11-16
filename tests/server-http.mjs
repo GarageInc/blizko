@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 const origin = process.argv[2] ?? "http://localhost:5173";
 if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(origin).hostname)) throw new Error("Loopback development server required");
 async function api(path, { method = "GET", body, cookie } = {}) {
+    if(method === "POST" && (path === "tasks" || /^tasks\/[^/]+\/messages$/.test(path))) body={...body,clientId:body?.clientId||crypto.randomUUID()};
     const response = await fetch(`${origin}/api/${path}`, { method, headers: { Origin: origin, "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     const data = await response.json();
     return { response, data };

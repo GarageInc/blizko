@@ -3,9 +3,9 @@ import type { TaskStatus } from "../server/contracts";
 
 export interface ChatPeer { id: string; name: string; avatarUrl: string | null }
 export interface ChatAttachment { id: string; name: string; mime: string; size: number; url: string }
-export interface ChatMessage { id: string; senderId: string; senderName: string; body: string; createdAt: string; attachments: ChatAttachment[] }
+export interface ChatMessage { kind?:string;quoteId?:string|null; id: string; senderId: string; senderName: string; body: string; createdAt: string; attachments: ChatAttachment[] }
 export interface ChatQuote { id: string; proId: string; labor: number; materials: number; travel: number; soloTravelFee: number | null; scope: string; appointmentAt: string; createdAt: string }
-export interface ChatThread { taskId: string; proId: string; title: string; status: TaskStatus; peer: ChatPeer; lastMessage: { body: string; createdAt: string; senderId: string } | null; unread: number }
+export interface ChatThread { taskId: string; proId: string; title: string; status: TaskStatus; peer: ChatPeer; lastMessage: { kind?:string;quoteId?:string|null; body: string; createdAt: string; senderId: string } | null; unread: number }
 export interface ChatDetail {
     task: { id: string; title: string; status: TaskStatus; customerId: string; proId: string | null; visitId?: string | null };
     peer: ChatPeer;
@@ -56,7 +56,7 @@ export const chatWords: Record<Lang, typeof ru> = { ru, en, de };
 
 export interface ChatDraftUpload { key: string; file: File; state: "uploading" | "ready" | "error"; attachment?: ChatAttachment; error?: string }
 export interface ChatOutgoing { clientId: string; body: string; attachmentIds: string[] }
-export interface ChatDraft { body: string; uploads: ChatDraftUpload[]; pendingSend: ChatOutgoing | null }
+export interface ChatDraft { body: string; uploads: ChatDraftUpload[]; pendingSend: ChatOutgoing | null; quote?: Record<string,string>; pendingQuote?: {endpoint:string;payload:Record<string,unknown>} | null }
 export function chatErrorText(code: string, lang: Lang, fallback: string): string {
     const errors: Record<Lang, Record<string, string>> = {
         ru: {
@@ -92,3 +92,5 @@ export function chatErrorText(code: string, lang: Lang, fallback: string): strin
     };
     return errors[lang][code] || fallback;
 }
+
+export function chatEventText(kind:string|undefined,lang:Lang):string {const words:Record<Lang,Record<string,string>>={ru:{task_assigned:"Мастер выбран",completion_requested:"Мастер просит подтвердить выполнение",task_completed:"Заказ завершён",task_disputed:"Открыт спор по заказу",quote:"Новая смета",quote_accepted:"Смета подтверждена",task_cancelled:"Заказ отменён",task_replaced:"Создан новый заказ для поиска другого мастера"},en:{task_assigned:"Professional selected",completion_requested:"Professional requested completion confirmation",task_completed:"Task completed",task_disputed:"A dispute was opened",quote:"New quote",quote_accepted:"Quote accepted",task_cancelled:"Task cancelled",task_replaced:"A new task was created to find another professional"},de:{task_assigned:"Fachkraft ausgewählt",completion_requested:"Bestätigung der Ausführung angefragt",task_completed:"Auftrag abgeschlossen",task_disputed:"Streitfall eröffnet",quote:"Neuer Kostenvoranschlag",quote_accepted:"Kostenvoranschlag bestätigt",task_cancelled:"Auftrag storniert",task_replaced:"Ein neuer Auftrag zur Fachkraftsuche wurde erstellt"}};return kind?words[lang][kind]||"":"";}

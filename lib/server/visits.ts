@@ -1,5 +1,5 @@
 import type { Category, User } from "./contracts.ts";
-import { ApiError, approximateLocation, assertSameOrigin, categoryField, database, json, numberField, readBody, textField } from "./core.ts";
+import { ApiError, approximateLocation, assertSameOrigin, categoryField, database, hash, json, numberField, readBody, textField } from "./core.ts";
 
 export interface Visit {
     id: string;
@@ -25,7 +25,7 @@ export interface Visit {
 
 const columns = `v.id,v.pro_id AS proId,v.category,v.lat,v.lng,v.starts_at AS startsAt,v.ends_at AS endsAt,
     v.capacity,v.individual_price AS individualPrice,v.shared_price AS sharedPrice,v.status,v.created_at AS createdAt,
-    (SELECT COUNT(*) FROM tasks t WHERE t.visit_id=v.id AND t.status!='cancelled') AS reservedCount,
+    (SELECT COUNT(*) FROM tasks t WHERE t.visit_id=v.id AND t.status!='cancelled' AND (t.status!='open' OR (t.hidden=0 AND COALESCE(t.reservation_expires_at,v.starts_at)>strftime('%Y-%m-%dT%H:%M:%fZ','now')))) AS reservedCount,
     (SELECT COUNT(*) FROM tasks t WHERE t.visit_id=v.id AND t.status IN ('assigned','completion_requested','completed','disputed')) AS confirmedCount`;
 
 function dateField(value: unknown): string {
@@ -92,16 +92,22 @@ export async function handleVisits(request: Request, env: Cloudflare.Env, user: 
     }
     if (!user) throw new ApiError("AUTH_REQUIRED", 401);
     if (path === "visits" && method === "POST") {
-        const fields = validateVisit(await readBody(request));
+        const input=await readBody(request),clientId=textField(input.clientId,100,8);
+        const requestHash=await hash(JSON.stringify([input.startsAt,input.endsAt,input.capacity,input.individualPrice,input.sharedPrice]));
+        const retry=await db.prepare("SELECT id,request_hash AS requestHash FROM neighborhood_visits WHERE pro_id=? AND client_id=?").bind(user.id,clientId).first<{id:string;requestHash:string}>();
+        if(retry){if(retry.requestHash!==requestHash)throw new ApiError("IDEMPOTENCY_CONFLICT",409);return json({id:retry.id});}
+        const fields = validateVisit(input);
         const id = crypto.randomUUID(), now = new Date().toISOString();
         // The profile snapshot, moderation check and ten-upcoming-visit limit share one write.
         const inserted = await db.prepare(`INSERT INTO neighborhood_visits
-            (id,pro_id,category,area,lat,lng,starts_at,ends_at,capacity,individual_price,shared_price,status,created_at)
-            SELECT ?,p.id,p.category,p.area,p.lat,p.lng,?,?,?,?,?,'open',? FROM profiles p
+            (id,pro_id,category,area,lat,lng,starts_at,ends_at,capacity,individual_price,shared_price,status,created_at,client_id,request_hash)
+            SELECT ?,p.id,p.category,p.area,p.lat,p.lng,?,?,?,?,?,'open',?,?,? FROM profiles p
             WHERE p.id=? AND p.hidden=0 AND length(trim(p.area))>0
-            AND (SELECT COUNT(*) FROM neighborhood_visits WHERE pro_id=p.id AND status='open' AND starts_at>?)<10`)
-            .bind(id, fields.startsAt, fields.endsAt, fields.capacity, fields.individualPrice, fields.sharedPrice, now, user.id, now).run();
+            AND (SELECT COUNT(*) FROM neighborhood_visits WHERE pro_id=p.id AND status='open' AND starts_at>?)<10 ON CONFLICT(pro_id,client_id) DO NOTHING`)
+            .bind(id, fields.startsAt, fields.endsAt, fields.capacity, fields.individualPrice, fields.sharedPrice, now, clientId,requestHash,user.id, now).run();
         if (!inserted.meta.changes) {
+            const retry=await db.prepare("SELECT id,request_hash AS requestHash FROM neighborhood_visits WHERE pro_id=? AND client_id=?").bind(user.id,clientId).first<{id:string;requestHash:string}>();
+            if(retry){if(retry.requestHash!==requestHash)throw new ApiError("IDEMPOTENCY_CONFLICT",409);return json({id:retry.id});}
             const profile = await db.prepare("SELECT hidden,area FROM profiles WHERE id=?").bind(user.id).first<{ hidden: number; area: string }>();
             if (!profile || profile.hidden || !profile.area.trim()) throw new ApiError("PROFILE_REQUIRED", 403);
             throw new ApiError("VISIT_LIMIT", 429);

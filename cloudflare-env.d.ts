@@ -3,6 +3,9 @@ declare namespace Cloudflare {
         DB?: D1Database;
         BUCKET?: R2Bucket;
         APP_ORIGIN?: string;
+        VAPID_PUBLIC_KEY?: string;
+        VAPID_PRIVATE_KEY?: string;
+        MAINTENANCE_TOKEN?: string;
         SITES_AUTH_ENABLED?: string;
         /** Legacy setting is ignored; retained for regression checks only. */
         ADMIN_USER_IDS?: string;

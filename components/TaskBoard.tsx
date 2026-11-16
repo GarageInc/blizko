@@ -10,6 +10,7 @@ import { taskGuidance } from "../lib/client/task-guidance";
 import { createRequestGate } from "../lib/client/request-gate";
 import Modal from "./Modal";
 import ChatPanel from "./ChatPanel";
+import TaskPhotos from "./TaskPhotos";
 import type { ChatDraft } from "../lib/client/chat-text";
 import {
     readTaskDraft,
@@ -30,6 +31,7 @@ export default function TaskBoard({
     lang,
     user,
     mine,
+    serviceRadiusKm = 30,
     category: taskCategory,
     onCategoryChange: setTaskCategory,
     canSearchNearby,
@@ -52,6 +54,7 @@ export default function TaskBoard({
     lang: Lang;
     user: User | null;
     mine: boolean;
+    serviceRadiusKm?: number;
     category: Category | "all";
     onCategoryChange: (category: string) => void;
     canSearchNearby: boolean;
@@ -66,6 +69,10 @@ export default function TaskBoard({
     onShare: (id: string) => void;
     drafts: TaskDrafts;
 }) {
+    const [,setChatDraftRevision]=useState(0);
+    const onChatDraftChange=useCallback(()=>setChatDraftRevision(value=>value+1),[]);
+    const [replacementReason,setReplacementReason]=useState("");
+    const replacementRequest=useRef<{clientId:string;reason:string}|null>(null);
     const chatAnchor=useRef<HTMLDivElement>(null);
     const [chatProId,setChatProId]=useState<string|null>(null);
     useEffect(()=>setChatProId(initialChatProId||null),[selectedTaskId,initialChatProId]);
@@ -263,6 +270,10 @@ export default function TaskBoard({
     function statusLabel(s: Task["status"]) {
         return s === "completed" ? t.completedStatus : t[s];
     }
+    useEffect(()=>{
+        if(!user||!detail?.task)return;
+        void api('/notifications/read',{method:'POST',body:JSON.stringify({taskId:detail.task.id})}).then(()=>window.dispatchEvent(new Event('blizko:notifications-read'))).catch(()=>{});
+    },[user?.id,detail?.task.id]);
     const task = detail?.task;
     const owner = task?.customerId === user?.id;
     const assigned = task?.proId === user?.id;
@@ -363,7 +374,7 @@ export default function TaskBoard({
                 {!mine && canSearchNearby && (
                     <label className="nearby-task-filter">
                         <input type="checkbox" checked={onlyNearby} onChange={(e) => setOnlyNearby(e.target.checked)} />
-                        {d.localJobs}
+                        {d.localJobs.replace("30",String(serviceRadiusKm))}
                     </label>
                 )}
                 <span className="small muted">{u.refreshHint}</span>
@@ -473,6 +484,7 @@ export default function TaskBoard({
                     }}
                     backLabel={u.back}
                     hasUnsavedChanges={Boolean(
+                        [...chatDrafts.entries()].some(([key,draft])=>key.includes(JSON.stringify(selectedId)) && Boolean(draft.quote || draft.pendingQuote || draft.body || draft.uploads.length || draft.pendingSend)) ||
                         message.trim() ||
                             (task?.status === "open" &&
                                 bidMessage.trim() &&
@@ -544,6 +556,8 @@ export default function TaskBoard({
                                 <p className="task-description">
                                     {task.description}
                                 </p>
+                                {owner && ["assigned","completion_requested","cancelled"].includes(task.status) && <form className="form-grid" onSubmit={async event=>{event.preventDefault();if(busy)return;if(replacementRequest.current?.reason!==replacementReason)replacementRequest.current={clientId:crypto.randomUUID(),reason:replacementReason};setBusy(true);try{const result=await api<{task:Task}>(`/tasks/${encodeURIComponent(task.id)}/replace`,{method:"POST",body:JSON.stringify(replacementRequest.current)});replacementRequest.current=null;setReplacementReason("");setSelectedId(result.task.id);void load();}catch(error){setActionError(errorText((error as Error).message,t));void loadDetail(task.id);}finally{setBusy(false);}}}><label>{lang==="ru"?"Почему нужен другой мастер?":lang==="de"?"Warum benötigen Sie eine andere Fachkraft?":"Why do you need a different professional?"}<input minLength={5} maxLength={2000} required value={replacementReason} onChange={event=>setReplacementReason(event.target.value)}/></label><button className="outline-button" disabled={busy}>{lang==="ru"?"Найти другого мастера":lang==="de"?"Andere Fachkraft finden":"Find another professional"}</button></form>}
+                                {!owner && user?.role === "pro" && task.status === "open" && (task as Task & {invitedProId?:string}).invitedProId===user.id && <button className="text-button" disabled={busy} onClick={()=>void action("decline",{})}>{lang==="ru"?"Отказаться от приглашения":lang==="de"?"Einladung ablehnen":"Decline invitation"}</button>}
                                 <div className="notice compact">
                                     <Icon name="shield" />
                                     {t.addressHint}
@@ -553,7 +567,9 @@ export default function TaskBoard({
                                         {actionError}
                                     </p>
                                 )}
-                                {owner && task.status === "open" && (
+                                {user && <TaskPhotos taskId={task.id} lang={lang} user={user} canUpload={owner && task.status === "open"} />}
+                                {(task as Task & {preferredTime?:string}).preferredTime && <p className="notice">{(task as Task & {preferredTime?:string}).preferredTime}</p>}
+                                {owner && ["open","assigned","completion_requested"].includes(task.status) && (
                                     <div className="cancel-task-control">
                                         {!cancelPending ? (
                                             <button
@@ -959,7 +975,7 @@ export default function TaskBoard({
                                     </div>
                                 )}
                                 {user && chatTarget &&
-                                    <div ref={chatAnchor} style={{scrollMarginTop:16}}><ChatPanel drafts={chatDrafts} key={`${task.id}:${chatTarget}`} lang={lang} user={user} taskId={task.id} proId={chatTarget} onChanged={()=>{void loadDetail(task.id);onQuota();}} /></div>}
+                                    <div ref={chatAnchor} style={{scrollMarginTop:16}}><ChatPanel onDraftChange={onChatDraftChange} drafts={chatDrafts} key={`${task.id}:${chatTarget}`} lang={lang} user={user} taskId={task.id} proId={chatTarget} onChanged={()=>{void loadDetail(task.id);onQuota();}} /></div>}
                             </>
                         )}
                     </div>

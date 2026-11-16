@@ -1,53 +1,10 @@
+import { fixture } from "./server-fixture.ts";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { handleApi } from "../lib/server/api.ts";
 import { createSession, handleOAuth, upsertIdentity } from "../lib/server/auth.ts";
 import { taskSuggestions } from "../lib/client/discovery-text.ts";
 import { createExampleCatalog } from "../lib/client/example-catalog.ts";
-
-// Execute the generated production migrations and production SQL, not a fake domain implementation.
-function fixture() {
-    const sqlite = new DatabaseSync(":memory:");
-    sqlite.exec("PRAGMA foreign_keys=ON");
-    for (const file of readdirSync(new URL("../drizzle", import.meta.url)).filter(f => f.endsWith(".sql")).sort()) sqlite.exec(readFileSync(new URL(`../drizzle/${file}`, import.meta.url), "utf8"));
-    function prepared(query: string, values: (string | number | null)[] = []) {
-        return {
-            bind(...args: (string | number | null)[]) { return prepared(query, args); },
-            async first<T>() { return (sqlite.prepare(query).get(...values) as T | undefined) ?? null; },
-            async all<T>() { return { results: sqlite.prepare(query).all(...values) as T[], success: true, meta: {} }; },
-            async run() { const result = sqlite.prepare(query).run(...values); return { results: [], success: true, meta: { changes: Number(result.changes) } }; },
-        };
-    }
-    const db = { prepare: prepared, async batch(statements: ReturnType<typeof prepared>[]) { sqlite.exec("BEGIN"); try { const result = []; for (const s of statements) result.push(await s.run()); sqlite.exec("COMMIT"); return result; } catch (error) { sqlite.exec("ROLLBACK"); throw error; } } } as unknown as D1Database;
-    const env: Cloudflare.Env = { DB: db };
-    async function request(path: string, method = "GET", body?: unknown, cookie?: string, development = false, extraHeaders: Record<string, string> = {}) {
-        return handleApi(new Request(`http://localhost/api/${path}`, { method, headers: { "Content-Type": "application/json", Origin: "http://localhost", ...(cookie ? { Cookie: cookie } : {}), ...extraHeaders }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, development);
-    }
-    async function identity(subject: string) {
-        const user = await upsertIdentity(db, "test", subject, subject, null);
-        const header = await createSession(new Request("http://localhost"), db, user.id);
-        return { user, cookie: header.split(";")[0] };
-    }
-    async function professional(subject: string) {
-        const actor = await identity(subject);
-        const response = await request("profile", "PATCH", { name: subject, category: "plumbing", bio: "Experienced local plumbing professional", priceFrom: 500, lat: 55.751234, lng: 37.611234, area: "Test area", available: true }, actor.cookie);
-        assert.equal(response.status, 200); return actor;
-    }
-    async function admin() {
-        const user = await upsertIdentity(db, "google", "owner-google-subject", "Owner", null);
-        env.ADMIN_GOOGLE_EMAIL = "owner@example.test";
-        await db.prepare("UPDATE oauth_accounts SET email=?,email_verified=1 WHERE user_id=? AND provider='google'").bind(env.ADMIN_GOOGLE_EMAIL, user.id).run();
-        const header = await createSession(new Request("http://localhost"), db, user.id, { provider: "google", verifiedEmail: env.ADMIN_GOOGLE_EMAIL });
-        return { user, cookie: header.split(";")[0] };
-    }
-    async function task(cookie: string, suffix = "") {
-        const response = await request("tasks", "POST", { title: `Fix leaking tap ${suffix}`, description: "The kitchen tap leaks and needs replacement", category: "plumbing", lat: 55.751234, lng: 37.611234, area: "Test area", budget: 2000 }, cookie);
-        assert.equal(response.status, 201); return (await response.json() as { task: { id: string } }).task;
-    }
-    return { sqlite, db, env, request, identity, professional, admin, task };
-}
 
 test("production rejects demo login and spoofed Sites headers; local demo is explicit", async () => {
     const f = fixture();
@@ -185,7 +142,7 @@ test("logout rejects cross-origin/form requests and revokes the actual session",
     } finally { f.sqlite.close(); }
 });
 
-test("only the owning customer cancels an open task; cancelled tasks cannot accept bids", async () => {
+test("only the owning customer cancels an open or assigned task; cancelled tasks cannot accept bids", async () => {
     const f = fixture();
     try {
         const owner = await f.identity("owner"); const stranger = await f.identity("stranger"); const pro = await f.professional("pro");
@@ -197,7 +154,7 @@ test("only the owning customer cancels an open task; cancelled tasks cannot acce
         const active = await f.task(owner.cookie, "active");
         const bid = await (await f.request(`tasks/${active.id}/bids`, "POST", { message: "Can help with this task" }, pro.cookie)).json() as { id: string };
         await f.request(`tasks/${active.id}/select`, "POST", { bidId: bid.id }, owner.cookie);
-        assert.equal((await f.request(`tasks/${active.id}/cancel`, "POST", {}, owner.cookie)).status, 409);
+        assert.equal((await f.request(`tasks/${active.id}/cancel`, "POST", {}, owner.cookie)).status, 200);
     } finally { f.sqlite.close(); }
 });
 
@@ -727,4 +684,123 @@ test("shared visits reserve real private seats atomically and enforce the publis
         await f.request(`visits/${visitId}`,'PATCH',{status:'cancelled'},pro.cookie);
         const agreed=(await (await f.request(route,'GET',undefined,a.cookie)).json() as any);assert.equal(agreed.acceptedQuoteId,offer.id);assert.equal(agreed.quotes[0].travel,500);
     }finally{f.sqlite.close();}
+});
+
+test("task and visit creation recover lost responses without duplicates or changed-payload reuse", async()=>{
+ const f=fixture();try{
+  const c=await f.identity('retry-customer'),p=await f.professional('retry-pro');
+  const body={clientId:'task-operation-123',title:'Fix a leaking tap',description:'Repair the kitchen tap and test',category:'plumbing',lat:55.75,lng:37.61,area:'District',invitedProId:p.user.id,preferredTime:'Tomorrow afternoon'};
+  const responses=await Promise.all([f.request('tasks','POST',body,c.cookie),f.request('tasks','POST',body,c.cookie)]);
+  assert.deepEqual(responses.map(r=>r.status).sort(),[200,201]);
+  const tasks=await Promise.all(responses.map(r=>r.json())) as any[];assert.equal(tasks[0].task.id,tasks[1].task.id);assert.equal(tasks[0].task.preferredTime,'Tomorrow afternoon');
+  assert.equal((await f.request('tasks','POST',{...body,title:'Different private task'},c.cookie)).status,409);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM notification_outbox WHERE kind='invitation'").get()!.n,1);
+  const visit={clientId:'visit-operation-123',startsAt:new Date(Date.now()+86400_000).toISOString(),endsAt:new Date(Date.now()+90000_000).toISOString(),capacity:2,individualPrice:500,sharedPrice:250};
+  const a=await f.request('visits','POST',visit,p.cookie),b=await f.request('visits','POST',visit,p.cookie);assert.equal(a.status,201);assert.equal(b.status,200);assert.equal((await a.json() as any).id,(await b.json() as any).id);
+  assert.equal((await f.request('visits','POST',{...visit,sharedPrice:200},p.cookie)).status,409);
+  const strict=await handleApi(new Request('http://localhost/api/tasks',{method:'POST',headers:{'Content-Type':'application/json',Cookie:c.cookie},body:JSON.stringify({...body,clientId:undefined})}),f.env);assert.equal(strict.status,400);
+ }finally{f.sqlite.close();}
+});
+
+test("quote acceptances use compare-and-swap, preserve history on delayed retries and drive unread events",async()=>{
+ const f=fixture();try{
+  const c=await f.identity('cas-customer'),p=await f.professional('cas-pro');const task=await f.task(c.cookie);
+  await f.request(`tasks/${task.id}/bids`,'POST',{message:'Available for the repair'},p.cookie);const route=`chats/${task.id}/${p.user.id}`;
+  const input={clientId:'quote-cas-create-1',labor:1000,materials:0,travel:100,scope:'Replace the kitchen tap',appointmentAt:new Date(Date.now()+86400_000).toISOString()};
+  const q1=(await (await f.request(`${route}/quotes`,'POST',input,p.cookie)).json() as any).quote;
+  const retry=await f.request(`${route}/quotes`,'POST',input,p.cookie);assert.equal(retry.status,200);assert.equal((await retry.json() as any).quote.id,q1.id);
+  assert.equal((await f.request(`${route}/quotes`,'POST',{...input,labor:900},p.cookie)).status,409);
+  const acceptance1={clientId:'accept-cas-first',expectedQuoteId:null};
+  assert.equal((await f.request(`${route}/quotes/${q1.id}/accept`,'POST',acceptance1,c.cookie)).status,200);
+  const q2=(await (await f.request(`${route}/quotes`,'POST',{...input,clientId:'quote-cas-create-2',labor:800},p.cookie)).json() as any).quote;
+  assert.equal((await f.request(`${route}/quotes/${q2.id}/accept`,'POST',{clientId:'accept-cas-second',expectedQuoteId:q1.id},c.cookie)).status,200);
+  assert.equal((await f.request(`${route}/quotes/${q1.id}/accept`,'POST',acceptance1,c.cookie)).status,200);
+  assert.equal((await (await f.request(route,'GET',undefined,c.cookie)).json() as any).acceptedQuoteId,q2.id);
+  assert.equal((await f.request(`${route}/quotes/${q1.id}/accept`,'POST',{clientId:'accept-cas-stale',expectedQuoteId:null},c.cookie)).status,409);
+  assert.equal((await f.request(`${route}/quotes/${q2.id}/accept`,'POST',acceptance1,c.cookie)).status,409);
+  const third=(await (await f.request(`${route}/quotes`,'POST',{...input,clientId:'quote-cas-create-3'},p.cookie)).json() as any).quote;
+  const fourth=(await (await f.request(`${route}/quotes`,'POST',{...input,clientId:'quote-cas-create-4'},p.cookie)).json() as any).quote;
+  const race=await Promise.all([third,fourth].map(q=>f.request(`${route}/quotes/${q.id}/accept`,'POST',{clientId:`accept-${q.id}`,expectedQuoteId:q2.id},c.cookie)));
+  assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM quote_acceptances').get()!.n,3);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM messages WHERE kind='quote'").get()!.n,4);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM messages WHERE kind='quote_accepted'").get()!.n,3);
+  const inbox=(await(await f.request('chats','GET',undefined,c.cookie)).json() as any).threads[0];assert.equal(inbox.unread,4);assert.ok(inbox.lastMessage.kind);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM notification_outbox WHERE kind='quote'").get()!.n,4);
+ }finally{f.sqlite.close();}
+});
+
+test("customer cancellation closes legacy chat and replacement creates one related task without rewriting old agreements",async()=>{
+ const f=fixture();try{
+  const c=await f.identity('replace-customer'),p=await f.professional('replace-pro'),outsider=await f.identity('replace-outsider');const task=await f.task(c.cookie);
+  const bid=(await(await f.request(`tasks/${task.id}/bids`,'POST',{message:'I can repair this tap'},p.cookie)).json() as any).id;
+  await f.request(`tasks/${task.id}/select`,'POST',{bidId:bid},c.cookie);
+  const text={body:'Confirming the appointment',clientId:'legacy-safe-retry'};
+  const first=await f.request(`tasks/${task.id}/messages`,'POST',text,p.cookie),retry=await f.request(`tasks/${task.id}/messages`,'POST',text,p.cookie);assert.equal(first.status,201);assert.equal(retry.status,200);
+  assert.equal((await f.request(`tasks/${task.id}/cancel`,'POST',{},c.cookie)).status,200);
+  assert.equal((await f.request(`tasks/${task.id}/messages`,'POST',{body:'After cancellation'},p.cookie)).status,409);
+  assert.equal((await f.request(`tasks/${task.id}/replace`,'POST',{clientId:'replace-operation-1',reason:'Need another available professional'},outsider.cookie)).status,403);
+  const input={clientId:'replace-operation-1',reason:'Need another available professional'};
+  const responses=await Promise.all([f.request(`tasks/${task.id}/replace`,'POST',input,c.cookie),f.request(`tasks/${task.id}/replace`,'POST',input,c.cookie)]);
+  assert.deepEqual(responses.map(r=>r.status).sort(),[200,201]);const rows=await Promise.all(responses.map(r=>r.json())) as any[];assert.equal(rows[0].task.id,rows[1].task.id);
+  const fresh=rows[0].task;assert.equal(fresh.status,'open');assert.equal(fresh.proId,null);assert.equal(fresh.invitedProId,null);assert.equal(fresh.replacesTaskId,task.id);
+  const old=(await(await f.request(`tasks/${task.id}`,'GET',undefined,c.cookie)).json() as any).task;assert.equal(old.status,'cancelled');assert.equal(old.proId,p.user.id);assert.equal(old.replacementTaskId,fresh.id);
+  assert.equal((await f.request(`tasks/${task.id}/replace`,'POST',{...input,clientId:'replace-second-key'},c.cookie)).status,409);
+  f.sqlite.prepare("UPDATE tasks SET status='completed' WHERE id=?").run(fresh.id);
+  assert.equal((await f.request(`tasks/${fresh.id}/cancel`,'POST',{},c.cookie)).status,409);
+  assert.equal((await f.request(`tasks/${fresh.id}/replace`,'POST',{...input,clientId:'replace-completed'},c.cookie)).status,409);
+ }finally{f.sqlite.close();}
+});
+
+test("pending visit reservations expire, can be declined and release on moderation without changing confirmed jobs",async()=>{
+ const f=fixture();try{
+  const p=await f.professional('expiry-pro'),a=await f.identity('expiry-a'),b=await f.identity('expiry-b'),admin=await f.admin();
+  const visit=(await(await f.request('visits','POST',{startsAt:new Date(Date.now()+2*86400_000).toISOString(),endsAt:new Date(Date.now()+2*86400_000+3600_000).toISOString(),capacity:2,individualPrice:500,sharedPrice:250},p.cookie)).json() as any).id;
+  const body={title:'Fix leaking kitchen tap',description:'Repair the kitchen tap carefully',category:'plumbing',lat:55.75,lng:37.61,area:'District',invitedProId:p.user.id,visitId:visit};
+  const first=(await(await f.request('tasks','POST',body,a.cookie)).json() as any).task;assert.ok(first.reservationExpiresAt);assert.ok(Date.parse(first.reservationExpiresAt)<=Date.now()+86400_000);
+  f.sqlite.prepare("UPDATE tasks SET reservation_expires_at=? WHERE id=?").run(new Date(Date.now()-1000).toISOString(),first.id);
+  assert.equal((await(await f.request(`visits?visitId=${visit}`)).json() as any).visits[0].reservedCount,0);
+  assert.equal((await f.request(`tasks/${first.id}/bids`,'POST',{message:'Can do the requested work'},p.cookie)).status,409);
+  const second=(await(await f.request('tasks','POST',body,a.cookie)).json() as any).task;
+  assert.equal((await f.request(`tasks/${second.id}/decline`,'POST',{},b.cookie)).status,404);
+  assert.equal((await f.request(`tasks/${second.id}/decline`,'POST',{},p.cookie)).status,200);
+  const third=(await(await f.request('tasks','POST',body,b.cookie)).json() as any).task;
+  const report=(await(await f.request('reports','POST',{targetType:'task',targetId:third.id,reason:'Remove a spam reservation'},b.cookie)).json() as any).id;
+  await f.request(`admin/reports/${report}`,'PATCH',{resolution:'hide'},admin.cookie);
+  assert.equal(f.sqlite.prepare('SELECT status FROM tasks WHERE id=?').get(third.id)!.status,'cancelled');
+  assert.equal((await(await f.request(`visits?visitId=${visit}`)).json() as any).visits[0].reservedCount,0);
+ }finally{f.sqlite.close();}
+});
+
+test("binary attachment retry repairs the same object and rejects changed bytes under the same operation key",async()=>{
+ const f=fixture();try{
+  const objects=new Map<string,Uint8Array>();let fail=true;f.env.BUCKET={async put(k:string,v:Uint8Array){if(fail){fail=false;throw new Error('storage unavailable');}objects.set(k,v);}} as unknown as R2Bucket;
+  const c=await f.identity('upload-retry-c'),p=await f.professional('upload-retry-p');const task=await f.task(c.cookie);await f.request(`tasks/${task.id}/bids`,'POST',{message:'Can help with the task'},p.cookie);
+  const bytes=new Uint8Array([137,80,78,71,13,10,26,10,1]);
+  const send=(value:Uint8Array)=>handleApi(new Request(`http://localhost/api/chats/${task.id}/${p.user.id}/attachments`,{method:'POST',headers:{'Content-Type':'image/png','X-File-Name':'receipt.png','X-Client-Id':'upload-operation-key',Cookie:p.cookie},body:value.slice().buffer}),f.env);
+  const logs=console.error;console.error=()=>{};let failed;try{failed=await send(bytes);}finally{console.error=logs;}assert.equal(failed.status,500);
+  const retry=await send(bytes);assert.equal(retry.status,200);const attachment=(await retry.json() as any).attachment;
+  assert.equal((await(await send(bytes)).json() as any).attachment.id,attachment.id);
+  assert.equal((await send(new Uint8Array([...bytes,2]))).status,409);assert.equal(objects.size,1);assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM attachments').get()!.n,1);
+ }finally{f.sqlite.close();}
+});
+
+test("availability expires after seven days and saved service radius controls nearby demand without resetting on edits",async()=>{
+ const f=fixture();try{
+  const pro=await f.professional('radius-owner'),peer=await f.professional('radius-peer'),customer=await f.identity('radius-customer');
+  f.sqlite.prepare('UPDATE profiles SET lat=55.80 WHERE id=?').run(peer.user.id);
+  const profile={name:'Radius owner',category:'plumbing',bio:'A local professional working in the district',priceFrom:500,lat:55.75,lng:37.61,area:'District',available:true,serviceRadiusKm:2};
+  assert.equal((await f.request('profile','PATCH',profile,pro.cookie)).status,200);
+  await f.request('tasks','POST',{title:'Repair a tap nearby',description:'Repair the leaking kitchen tap',category:'plumbing',lat:55.80,lng:37.61,area:'Other district'},customer.cookie);
+  const small=(await(await f.request('profile/neighborhood','GET',undefined,pro.cookie)).json() as any).neighborhood;assert.equal(small.radiusKm,2);assert.equal(small.nearbyPros,0);assert.equal(small.openTasks,0);
+  assert.deepEqual((await(await f.request('tasks?nearby=true','GET',undefined,pro.cookie)).json() as any).tasks,[]);
+  await f.request('profile','PATCH',{...profile,serviceRadiusKm:10},pro.cookie);
+  const wide=(await(await f.request('profile/neighborhood','GET',undefined,pro.cookie)).json() as any).neighborhood;assert.equal(wide.openTasks,1);assert.equal(wide.nearbyPros,1);
+  const {serviceRadiusKm:_,...edit}=profile;await f.request('profile','PATCH',edit,pro.cookie);assert.equal((await(await f.request('profile','GET',undefined,pro.cookie)).json() as any).profile.serviceRadiusKm,10);
+  f.sqlite.prepare('UPDATE profiles SET availability_updated_at=? WHERE id=?').run(new Date(Date.now()-8*86400_000).toISOString(),pro.user.id);
+  const stale=(await(await f.request(`profiles?profileId=${pro.user.id}`)).json() as any).profiles[0];assert.equal(stale.available,false);assert.ok(stale.availabilityUpdatedAt);
+  assert.deepEqual((await(await f.request(`profiles?profileId=${pro.user.id}&available=true`)).json() as any).profiles,[]);
+  await f.request('profile','PATCH',edit,pro.cookie);assert.equal((await(await f.request(`profiles?profileId=${pro.user.id}&available=true`)).json() as any).profiles.length,1);
+  for(const radius of [0,101,1.5])assert.equal((await f.request('profile','PATCH',{...profile,serviceRadiusKm:radius},pro.cookie)).status,400);
+ }finally{f.sqlite.close();}
 });

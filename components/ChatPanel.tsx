@@ -2,12 +2,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { User } from "../lib/server/contracts";
 import type { Lang } from "../lib/client/i18n";
-import { api, ApiError } from "../lib/client/api";
-import { chatWords, chatErrorText, type ChatAttachment, type ChatDetail, type ChatMessage, type ChatQuote, type ChatDraft, type ChatDraftUpload, type ChatOutgoing } from "../lib/client/chat-text";
+import { api, ApiError, isUncertain } from "../lib/client/api";
+import { chatWords, chatEventText, chatErrorText, type ChatAttachment, type ChatDetail, type ChatMessage, type ChatQuote, type ChatDraft, type ChatDraftUpload, type ChatOutgoing } from "../lib/client/chat-text";
 import Icon from "./Icon";
 import "./chat.css";
 
-interface Props { lang: Lang; user: User; taskId: string; proId: string; onChanged?: () => void; drafts?: Map<string, ChatDraft> }
+interface Props { lang: Lang; user: User; taskId: string; proId: string; onChanged?: () => void; onDraftChange?: () => void; drafts?: Map<string, ChatDraft> }
 type Upload = ChatDraftUpload;
 type Outgoing = ChatOutgoing;
 const fileTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
@@ -21,7 +21,7 @@ const denied = (error: unknown) => error instanceof ApiError && ["AUTH_REQUIRED"
 export default function ChatPanel(props: Props) {
     return <ChatSession key={JSON.stringify([props.user.id, props.taskId, props.proId])} {...props} />;
 }
-function ChatSession({ lang, user, taskId, proId, onChanged, drafts }: Props) {
+function ChatSession({ lang, user, taskId, proId, onChanged, onDraftChange, drafts }: Props) {
     const w = chatWords[lang];
     const draftKey = JSON.stringify([user.id, taskId, proId]);
     const saved = useRef(drafts?.get(draftKey)).current;
@@ -46,7 +46,9 @@ function ChatSession({ lang, user, taskId, proId, onChanged, drafts }: Props) {
     const olderBusy = useRef(false);
     const olderLoaded = useRef(false);
     const [jump, setJump] = useState(false);
-    const [showQuote, setShowQuote] = useState(false);
+    const [showQuote, setShowQuote] = useState(Boolean(saved?.quote));
+    const [quoteDraft,setQuoteDraft]=useState<Record<string,string>>(saved?.quote || {});
+    const pendingQuote=useRef(saved?.pendingQuote || null);
     const [quoteBusy, setQuoteBusy] = useState(false);
     const quoteBusyRef = useRef(false);
     const [actionError, setActionError] = useState("");
@@ -67,9 +69,10 @@ function ChatSession({ lang, user, taskId, proId, onChanged, drafts }: Props) {
     const reading = useRef(false);
     useEffect(() => {
         if (!drafts) return;
-        if (body || uploads.length || pendingSend.current) drafts.set(draftKey, { body, uploads, pendingSend: pendingSend.current });
+        if (body || uploads.length || pendingSend.current || Object.keys(quoteDraft).length || pendingQuote.current) drafts.set(draftKey, { body, uploads, pendingSend: pendingSend.current,quote:Object.keys(quoteDraft).length?quoteDraft:undefined,pendingQuote:pendingQuote.current });
         else drafts.delete(draftKey);
-    }, [body, uploads, sending, sendFailed, drafts, draftKey]);
+        onDraftChange?.();
+    }, [body, uploads, sending, sendFailed, drafts, draftKey,quoteDraft,quoteBusy,onDraftChange]);
     useEffect(() => {
         const end = historyEnd.current;
         if (!end) return;
@@ -187,7 +190,7 @@ function ChatSession({ lang, user, taskId, proId, onChanged, drafts }: Props) {
         try {
             const response = await fetch(`/api${path}/attachments`, {
                 method: "POST", body: item.file, credentials: "same-origin", cache: "no-store", signal: request.signal,
-                headers: { "Content-Type": item.file.type, "X-File-Name": encodeURIComponent(item.file.name) },
+                headers: { "Content-Type": item.file.type, "X-File-Name": encodeURIComponent(item.file.name), "X-Client-Id":item.key },
             });
             if (!response.ok) {
                 const failure = await response.json().catch(() => null) as { error?: { code?: string } } | null;
@@ -249,19 +252,23 @@ function ChatSession({ lang, user, taskId, proId, onChanged, drafts }: Props) {
             if (alive.current) setSending(false);
         }
     }
-    async function quoteAction(endpoint: string, payload: unknown) {
+    async function quoteAction(endpoint: string, payload: Record<string,unknown>) {
         if (quoteBusyRef.current || !navigator.onLine) return false;
+        if(pendingQuote.current && pendingQuote.current.endpoint!==endpoint){setActionError(w.actionError);return false;}
         quoteBusyRef.current = true;
         setQuoteBusy(true);
         setActionError("");
         const request = controller();
         try {
-            await api(endpoint, { method: "POST", body: JSON.stringify(payload), signal: request.signal });
+            if(!pendingQuote.current) pendingQuote.current={endpoint,payload:{...payload,clientId:crypto.randomUUID()}};
+            await api(pendingQuote.current.endpoint, { method: "POST", body: JSON.stringify(pendingQuote.current.payload), signal: request.signal });
+            pendingQuote.current=null;
             if (!alive.current || request.signal.aborted) return false;
             await refresh.current(true);
             changed.current?.();
             return true;
         } catch (error) {
+            if(error instanceof ApiError && !isUncertain(error)) {pendingQuote.current=null;void refresh.current(true);}
             if (alive.current && !request.signal.aborted) { setActionError(chatErrorText(error instanceof ApiError ? error.code : "", lang, w.actionError)); if (denied(error)) void refresh.current(true); }
             return false;
         } finally {
@@ -283,7 +290,7 @@ function ChatSession({ lang, user, taskId, proId, onChanged, drafts }: Props) {
         </header>
         {!online && <p className="bz-chat-notice" role="status">{w.offline}</p>}
         {loadError && <div className="bz-chat-error" role="alert"><span>{w.loadError}</span><button type="button" onClick={() => void refresh.current()} disabled={!online}>{w.retry}</button></div>}
-        {actionError && <p className="bz-chat-error" role="alert">{actionError}</p>}
+        {actionError && <div className="bz-chat-error" role="alert">{actionError}{pendingQuote.current && <button type="button" disabled={quoteBusy||!online} onClick={()=>{const pending=pendingQuote.current;if(pending)void quoteAction(pending.endpoint,pending.payload);}}>{w.retry}</button>}</div>}
         <div className="bz-chat-history" ref={list} role="log" aria-label={w.inbox} aria-live={olderLoading ? "off" : "polite"} aria-relevant="additions text" tabIndex={0} onScroll={() => {
             const area = list.current;
             if (!area) return;
@@ -301,9 +308,9 @@ function ChatSession({ lang, user, taskId, proId, onChanged, drafts }: Props) {
                     {event.kind === "message" ? <article className={`bz-bubble ${event.message.senderId === user.id ? "bz-own" : ""}`}>
                         <span className="bz-message-author">{event.message.senderId === user.id ? w.you : event.message.senderName}</span>
                         {event.message.attachments.length > 0 && <div className="bz-attachments">{event.message.attachments.map((attachment) => <Attachment key={attachment.id} attachment={attachment} lang={lang} />)}</div>}
-                        {event.message.body && <p>{event.message.body}</p>}
+                        {(event.message.kind || event.message.body) && <p>{chatEventText(event.message.kind,lang) || event.message.body}</p>}
                         <time dateTime={event.at}>{new Date(event.at).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" })}</time>
-                    </article> : <QuoteCard quote={event.quote} lang={lang} accepted={detail?.acceptedQuoteId === event.quote.id} canAccept={Boolean(detail?.canAccept && event.quote.proId !== user.id)} busy={quoteBusy || !online} onAccept={() => void quoteAction(`${path}/quotes/${encodeURIComponent(event.quote.id)}/accept`, {})} />}
+                    </article> : <QuoteCard quote={event.quote} lang={lang} accepted={detail?.acceptedQuoteId === event.quote.id} canAccept={Boolean(detail?.canAccept && event.quote.proId !== user.id)} busy={quoteBusy || !online} onAccept={() => void quoteAction(`${path}/quotes/${encodeURIComponent(event.quote.id)}/accept`, {expectedQuoteId:detail?.acceptedQuoteId ?? null})} />}
                 </div>;
             })}
             <span ref={historyEnd} className="bz-history-end" aria-hidden="true" />
@@ -316,7 +323,7 @@ function ChatSession({ lang, user, taskId, proId, onChanged, drafts }: Props) {
         }}>{w.newMessages}<Icon name="arrow" size={16} /></button>}
         {detail?.visit && <div className="bz-visit-window"><Icon name="clock" size={17} /><div><strong>{w.visitWindow}</strong><p>{new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).formatRange(new Date(detail.visit.startsAt), new Date(detail.visit.endsAt))}</p></div></div>}
         {detail?.canQuote && <div className="bz-quote-tools"><button type="button" className="bz-quote-toggle" aria-expanded={showQuote} onClick={() => setShowQuote((open) => !open)}><Icon name={showQuote ? "close" : "plus"} size={18} />{showQuote ? w.closeQuote : w.newQuote}</button></div>}
-        {showQuote && detail?.canQuote && <form className="bz-quote-form" onSubmit={async (event) => {
+        {showQuote && detail?.canQuote && <form className="bz-quote-form" onChange={event=>setQuoteDraft(Object.fromEntries(new FormData(event.currentTarget)) as Record<string,string>)} onSubmit={async (event) => {
             event.preventDefault();
             const form = event.currentTarget;
             const fields = new FormData(form);
@@ -324,11 +331,11 @@ function ChatSession({ lang, user, taskId, proId, onChanged, drafts }: Props) {
             const appointment = new Date(String(fields.get("appointment")));
             const scope = String(fields.get("scope") || "").trim();
             if (scope.length < 5 || !Number.isFinite(appointment.getTime()) || appointment.getTime() <= Date.now() || appointment.getTime() > Date.now() + 90 * 86400000 || [labor, materials, travel].some((amount) => !Number.isInteger(amount) || amount < 0 || amount > 10000000)) { setActionError(chatErrorText("INVALID_INPUT", lang, w.quoteInvalid)); return; }
-            if (await quoteAction(`${path}/quotes`, { labor, materials, travel, scope, appointmentAt: appointment.toISOString() })) { setShowQuote(false); stickToBottom.current = true; }
+            if (await quoteAction(`${path}/quotes`, { labor, materials, travel, scope, appointmentAt: appointment.toISOString() })) { setShowQuote(false); setQuoteDraft({}); stickToBottom.current = true; }
         }}>
-            <label>{w.scope}<textarea name="scope" required minLength={5} maxLength={2000} placeholder={w.scopeHint} rows={2} disabled={quoteBusy} /></label>
-            <div className="bz-quote-inputs">{(["labor", "materials", "travel"] as const).map((field) => <label key={field}>{w[field]} · ₽<input name={field} type="number" inputMode="numeric" required min={0} max={10000000} step={1} defaultValue={field === "travel" ? detail.visit?.sharedPrice || 0 : 0} disabled={quoteBusy} /></label>)}</div>
-            <label>{w.appointment}<input name="appointment" type="datetime-local" required defaultValue={detail.visit ? localDateInput(detail.visit.startsAt) : undefined} min={detail.visit ? localDateInput(detail.visit.startsAt) : undefined} max={detail.visit ? localDateInput(detail.visit.endsAt) : undefined} disabled={quoteBusy} /></label>
+            <label>{w.scope}<textarea name="scope" defaultValue={quoteDraft.scope} required minLength={5} maxLength={2000} placeholder={w.scopeHint} rows={2} readOnly={Boolean(pendingQuote.current)} disabled={quoteBusy} /></label>
+            <div className="bz-quote-inputs">{(["labor", "materials", "travel"] as const).map((field) => <label key={field}>{w[field]} · ₽<input name={field} type="number" inputMode="numeric" required min={0} max={10000000} step={1} defaultValue={quoteDraft[field] ?? (field === "travel" ? detail.visit?.sharedPrice || 0 : 0)} readOnly={Boolean(pendingQuote.current)} disabled={quoteBusy} /></label>)}</div>
+            <label>{w.appointment}<input name="appointment" type="datetime-local" required defaultValue={quoteDraft.appointment ?? (detail.visit ? localDateInput(detail.visit.startsAt) : undefined)} min={detail.visit ? localDateInput(detail.visit.startsAt) : undefined} max={detail.visit ? localDateInput(detail.visit.endsAt) : undefined} readOnly={Boolean(pendingQuote.current)} disabled={quoteBusy} /></label>
             <p>{w.quoteHelp}</p><button type="submit" className="bz-chat-primary" disabled={quoteBusy || !online}>{quoteBusy ? w.sending : w.propose}<Icon name="arrow" size={17} /></button>
         </form>}
         {detail?.canWrite ? <form className="bz-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>

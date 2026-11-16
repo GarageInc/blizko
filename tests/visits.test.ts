@@ -27,6 +27,7 @@ function fixture() {
     const pro = identity("pro", true), customer = identity("customer"), outsider = identity("outsider", true);
     const input = { startsAt: new Date(Date.now() + 86400_000).toISOString(), endsAt: new Date(Date.now() + 90000_000).toISOString(), capacity: 3, individualPrice: 500, sharedPrice: 250 };
     async function call(path = "visits", method = "GET", body?: unknown, user: User | null = null, origin = "http://localhost") {
+        if(path==="visits" && method==="POST" && body && typeof body==="object")body={...body,clientId:(body as Record<string,unknown>).clientId??crypto.randomUUID()};
         return handleVisits(new Request(`http://localhost/api/${path}`, { method, headers: { "Content-Type": "application/json", Origin: origin }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), env, user, path.split("?")[0]);
     }
     async function create(user = pro) {

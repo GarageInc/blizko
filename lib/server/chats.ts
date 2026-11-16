@@ -1,18 +1,20 @@
-import { ApiError, json, readBody, textField, numberField } from './core.ts';
+import { notificationStatement } from './notifications.ts';
+import { ApiError, json, readBody, textField, numberField, hash } from './core.ts';
 import type { Task, User } from './contracts.ts';
 
-const messageColumns = 'm.id,m.sender_id AS senderId,u.name AS senderName,m.body,m.created_at AS createdAt';
+const messageColumns = 'm.id,m.sender_id AS senderId,u.name AS senderName,m.body,m.created_at AS createdAt,m.kind,m.quote_id AS quoteId';
 const attachmentColumns = 'id,name,mime,size';
 const quoteColumns = 'id,pro_id AS proId,labor,materials,travel,solo_travel_fee AS soloTravelFee,scope,appointment_at AS appointmentAt,created_at AS createdAt';
 const threadCondition = 'm.task_id=? AND COALESCE(m.thread_pro_id,t.pro_id)=?';
-interface ChatMessage { id:string;senderId:string;senderName:string;body:string;createdAt:string;attachments?:unknown[] }
+interface ChatMessage { id:string;senderId:string;senderName:string;body:string;createdAt:string;kind:string;quoteId:string|null;attachments?:unknown[] }
 interface FileRow { id:string;name:string;mime:string;size:number;taskId:string;proId:string;uploaderId:string;messageId:string|null;objectKey:string }
 async function thread(db:D1Database,taskId:string,proId:string,actor:User) {
-    const task = await db.prepare('SELECT id,customer_id AS customerId,pro_id AS proId,invited_pro_id AS invitedProId,visit_id AS visitId,accepted_quote_id AS acceptedQuoteId,title,status FROM tasks WHERE id=? AND hidden=0').bind(taskId).first<Task>();
+    const task = await db.prepare('SELECT id,customer_id AS customerId,pro_id AS proId,invited_pro_id AS invitedProId,visit_id AS visitId,accepted_quote_id AS acceptedQuoteId,reservation_expires_at AS reservationExpiresAt,title,status FROM tasks WHERE id=? AND hidden=0').bind(taskId).first<Task>();
     if (!task || (task.invitedProId && task.invitedProId!==proId) || (actor.id!==task.customerId && actor.id!==proId)) throw new ApiError('NOT_FOUND',404);
     const bid = await db.prepare('SELECT id FROM bids WHERE task_id=? AND pro_id=?').bind(taskId,proId).first();
     if (!bid && task.proId!==proId) throw new ApiError('NOT_FOUND',404);
     const peer = await db.prepare('SELECT id,name,avatar_url AS avatarUrl FROM users WHERE id=?').bind(actor.id===proId?task.customerId:proId).first();
+    if(task.status==='open' && task.reservationExpiresAt && task.reservationExpiresAt<=new Date().toISOString())task.status='cancelled';
     const active = (task.status==='open' || task.proId===proId) && task.status!=='cancelled';
     return {task,peer,canWrite:active,canQuote:active && actor.id===proId && ['open','assigned'].includes(task.status),canAccept:active && actor.id===task.customerId && ['open','assigned'].includes(task.status)};
 }
@@ -64,12 +66,14 @@ export async function handleChats(request:Request,env:Cloudflare.Env,user:User|n
             SELECT t.id AS taskId,c.pro_id AS proId,t.title,t.status,u.id AS peerId,u.name AS peerName,u.avatar_url AS peerAvatar,
             (SELECT m.body FROM messages m WHERE m.task_id=t.id AND COALESCE(m.thread_pro_id,t.pro_id)=c.pro_id ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS lastBody,
             (SELECT m.created_at FROM messages m WHERE m.task_id=t.id AND COALESCE(m.thread_pro_id,t.pro_id)=c.pro_id ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS activity,
+            (SELECT m.kind FROM messages m WHERE m.task_id=t.id AND COALESCE(m.thread_pro_id,t.pro_id)=c.pro_id ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS lastKind,
+            (SELECT m.quote_id FROM messages m WHERE m.task_id=t.id AND COALESCE(m.thread_pro_id,t.pro_id)=c.pro_id ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS lastQuoteId,
             (SELECT m.sender_id FROM messages m WHERE m.task_id=t.id AND COALESCE(m.thread_pro_id,t.pro_id)=c.pro_id ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS lastSenderId,
             (SELECT COUNT(*) FROM messages m LEFT JOIN chat_reads cr ON cr.task_id=m.task_id AND cr.pro_id=c.pro_id AND cr.user_id=? WHERE m.task_id=t.id AND COALESCE(m.thread_pro_id,t.pro_id)=c.pro_id AND m.sender_id<>? AND (cr.last_read_at IS NULL OR m.created_at>cr.last_read_at OR (m.created_at=cr.last_read_at AND m.id>cr.last_read_id))) AS unread
             FROM threads c JOIN tasks t ON t.id=c.task_id JOIN users u ON u.id=CASE WHEN t.customer_id=? THEN c.pro_id ELSE t.customer_id END
             WHERE t.hidden=0 AND (t.customer_id=? OR c.pro_id=?) AND (t.invited_pro_id IS NULL OR t.invited_pro_id=c.pro_id)
-            ORDER BY COALESCE(activity,t.created_at) DESC,t.id DESC,c.pro_id LIMIT 100`).bind(user.id,user.id,user.id,user.id,user.id).all<{taskId:string;proId:string;title:string;status:string;peerId:string;peerName:string;peerAvatar:string|null;activity:string|null;lastBody:string|null;lastSenderId:string|null;unread:number}>()).results;
-        return json({threads:rows.map(r=>({taskId:r.taskId,proId:r.proId,title:r.title,status:r.status,peer:{id:r.peerId,name:r.peerName,avatarUrl:r.peerAvatar},lastMessage:r.activity?{body:r.lastBody,createdAt:r.activity,senderId:r.lastSenderId}:null,unread:r.unread}))});
+            ORDER BY COALESCE(activity,t.created_at) DESC,t.id DESC,c.pro_id LIMIT 100`).bind(user.id,user.id,user.id,user.id,user.id).all<{taskId:string;proId:string;title:string;status:string;peerId:string;peerName:string;peerAvatar:string|null;activity:string|null;lastBody:string|null;lastSenderId:string|null;lastKind:string;lastQuoteId:string|null;unread:number}>()).results;
+        return json({threads:rows.map(r=>({taskId:r.taskId,proId:r.proId,title:r.title,status:r.status,peer:{id:r.peerId,name:r.peerName,avatarUrl:r.peerAvatar},lastMessage:r.activity?{body:r.lastBody,createdAt:r.activity,senderId:r.lastSenderId,kind:r.lastKind,quoteId:r.lastQuoteId}:null,unread:r.unread}))});
     }
     const match=path.match(/^chats\/([^/]+)\/([^/]+)(?:\/(messages|attachments|read|quotes)(?:\/([^/]+)\/(accept))?)?$/);
     if(!match)throw new ApiError('NOT_FOUND',404);
@@ -86,16 +90,26 @@ export async function handleChats(request:Request,env:Cloudflare.Env,user:User|n
     if(method!=='POST')throw new ApiError('NOT_FOUND',404);
     if(action==='attachments'){
         if(!info.canWrite)throw new ApiError('INVALID_STATE',409);if(!env.BUCKET)throw new ApiError('STORAGE_UNAVAILABLE',503);
-        const file=await boundedFile(request);const id=crypto.randomUUID();const objectKey=`private/${id}`;
-        const inserted=await db.prepare(`INSERT INTO attachments(id,task_id,pro_id,uploader_id,object_key,name,mime,size,created_at)
-            SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM attachments WHERE uploader_id=? AND created_at>?)<40 AND COALESCE((SELECT SUM(size) FROM attachments WHERE uploader_id=? AND created_at>=?),0)+?<=83886080`).bind(id,taskId,proId,user.id,objectKey,file.name,file.mime,file.size,now,user.id,new Date(Date.now()-3600_000).toISOString(),user.id,`${now.slice(0,10)}T00:00:00.000Z`,file.size).run();
-        if(!inserted.meta.changes)throw new ApiError('UPLOAD_LIMIT_REACHED',429);
-        try{await env.BUCKET.put(objectKey,file.bytes,{httpMetadata:{contentType:file.mime}});}catch(error){await db.prepare('DELETE FROM attachments WHERE id=?').bind(id).run();throw error;}
-        // Bound abandoned upload lifetime without exposing bucket listing or scheduling a worker.
-        const old=(await db.prepare('SELECT id,object_key AS objectKey FROM attachments WHERE uploader_id=? AND message_id IS NULL AND created_at<? LIMIT 10').bind(user.id,new Date(Date.now()-86400_000).toISOString()).all<{id:string;objectKey:string}>()).results;
-        for(const o of old){await env.BUCKET.delete(o.objectKey);await db.prepare('DELETE FROM attachments WHERE id=? AND message_id IS NULL').bind(o.id).run();}
-        return json({attachment:fileResult({id,...file,bytes:undefined} as {id:string;name:string;mime:string;size:number})},201);
+        const file=await boundedFile(request);const clientId=textField(request.headers.get('x-client-id')||crypto.randomUUID(),100,8);
+        const bytesHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',file.bytes))).map(x=>x.toString(16).padStart(2,'0')).join('');
+        const requestHash=await hash(JSON.stringify([taskId,proId,file.name,file.mime,bytesHash]));
+        let row=await db.prepare('SELECT id,object_key AS objectKey,request_hash AS requestHash FROM attachments WHERE uploader_id=? AND client_id=?').bind(user.id,clientId).first<{id:string;objectKey:string;requestHash:string}>();
+        let created=false;
+        if(!row){
+            const id=crypto.randomUUID(),objectKey=`private/${id}`;
+            const inserted=await db.prepare(`INSERT INTO attachments(id,task_id,pro_id,uploader_id,object_key,name,mime,size,created_at,client_id,request_hash)
+                SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM attachments WHERE uploader_id=? AND created_at>?)<40 AND COALESCE((SELECT SUM(size) FROM attachments WHERE uploader_id=? AND created_at>=?),0)+?<=83886080
+                ON CONFLICT(uploader_id,client_id) DO NOTHING`).bind(id,taskId,proId,user.id,objectKey,file.name,file.mime,file.size,now,clientId,requestHash,user.id,new Date(Date.now()-3600_000).toISOString(),user.id,`${now.slice(0,10)}T00:00:00.000Z`,file.size).run();
+            created=Boolean(inserted.meta.changes);
+            row=await db.prepare('SELECT id,object_key AS objectKey,request_hash AS requestHash FROM attachments WHERE uploader_id=? AND client_id=?').bind(user.id,clientId).first<{id:string;objectKey:string;requestHash:string}>();
+            if(!row)throw new ApiError('UPLOAD_LIMIT_REACHED',429);
+        }
+        if(row.requestHash!==requestHash)throw new ApiError('IDEMPOTENCY_CONFLICT',409);
+        // Retain the reservation on storage failure: retry repairs this same object, cleanup expires abandoned rows.
+        await env.BUCKET.put(row.objectKey,file.bytes,{httpMetadata:{contentType:file.mime}});
+        return json({attachment:fileResult({id:row.id,name:file.name,mime:file.mime,size:file.size})},created?201:200);
     }
+
     const input=await readBody(request);
     if(action==='read'){
         const row=await db.prepare(`SELECT m.id,m.created_at AS createdAt FROM messages m JOIN tasks t ON t.id=m.task_id WHERE ${threadCondition} AND m.id=?`).bind(taskId,proId,textField(input.messageId,100)).first<{id:string;createdAt:string}>();if(!row)throw new ApiError('INVALID_CURSOR');
@@ -104,27 +118,60 @@ export async function handleChats(request:Request,env:Cloudflare.Env,user:User|n
     if(action==='messages'){
         const clientId=textField(input.clientId,100);if(!/^[\w-]{8,100}$/.test(clientId))throw new ApiError('INVALID_INPUT');
         const existing=await db.prepare('SELECT id,task_id AS taskId,thread_pro_id AS proId FROM messages WHERE sender_id=? AND client_id=?').bind(user.id,clientId).first<{id:string;taskId:string;proId:string}>();
-        if(existing){if(existing.taskId!==taskId||existing.proId!==proId)throw new ApiError('INVALID_INPUT');return json({message:await sentMessage(db,taskId,proId,existing.id)});}
+        if(existing){if(existing.taskId!==taskId||existing.proId!==proId)throw new ApiError('INVALID_INPUT');const message=await sentMessage(db,taskId,proId,existing.id);if(message.body!==textField(input.body??'',4000,0)||!Array.isArray(input.attachmentIds??[])||JSON.stringify((message.attachments as {id:string}[]).map(f=>f.id).sort())!==JSON.stringify([...(input.attachmentIds as string[]||[])].sort()))throw new ApiError('IDEMPOTENCY_CONFLICT',409);return json({message});}
         if(!info.canWrite)throw new ApiError('INVALID_STATE',409);
         const body=textField(input.body??'',4000,0);const ids=input.attachmentIds??[];
         if(!Array.isArray(ids)||ids.length>4||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||id.length>100)||(!body&&!ids.length))throw new ApiError('INVALID_INPUT');
-        const id=crypto.randomUUID();const owned=ids.length?`AND (SELECT COUNT(*) FROM attachments WHERE id IN (${ids.map(()=>'?').join(',')}) AND task_id=? AND pro_id=? AND uploader_id=? AND message_id IS NULL AND created_at>=?)=?`:'';
-        const inserted=db.prepare(`INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,client_id) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM messages WHERE sender_id=? AND created_at>?)<60 AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND hidden=0 AND status<>'cancelled' AND (status='open' OR pro_id=?)) ${owned} ON CONFLICT(sender_id,client_id) DO NOTHING`).bind(id,taskId,proId,user.id,body,now,clientId,user.id,new Date(Date.now()-60_000).toISOString(),taskId,proId,...(ids.length?[...ids,taskId,proId,user.id,new Date(Date.now()-86400_000).toISOString(),ids.length]:[]));
+        const id=crypto.randomUUID();const owned=ids.length?`AND (SELECT COUNT(*) FROM attachments WHERE id IN (${ids.map(()=>'?').join(',')}) AND task_id=? AND pro_id=? AND uploader_id=? AND message_id IS NULL AND created_at>=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day'))=?`:'';
+        const inserted=db.prepare(`INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,client_id) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM messages WHERE sender_id=? AND created_at>?)<60 AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND hidden=0 AND status<>'cancelled' AND (status='open' OR pro_id=?) AND (status<>'open' OR reservation_expires_at IS NULL OR reservation_expires_at>?)) ${owned} ON CONFLICT(sender_id,client_id) DO NOTHING`).bind(id,taskId,proId,user.id,body,now,clientId,user.id,new Date(Date.now()-60_000).toISOString(),taskId,proId,now,...(ids.length?[...ids,taskId,proId,user.id,ids.length]:[]));
         const statements=[inserted];if(ids.length)statements.push(db.prepare(`UPDATE attachments SET message_id=? WHERE id IN (${ids.map(()=>'?').join(',')}) AND uploader_id=? AND message_id IS NULL AND EXISTS(SELECT 1 FROM messages WHERE id=?)`).bind(id,...ids,user.id,id));
+        statements.push(notificationStatement(db,user.id===proId?info.task.customerId:proId,taskId,'message',id,{sql:'EXISTS(SELECT 1 FROM messages WHERE id=?)',bindings:[id]}));
         const results=await db.batch(statements);if(!results[0].meta.changes){const retry=await db.prepare('SELECT id FROM messages WHERE sender_id=? AND client_id=? AND task_id=? AND thread_pro_id=?').bind(user.id,clientId,taskId,proId).first<{id:string}>();if(!retry)throw new ApiError('MESSAGE_NOT_SENT',409);return json({message:await sentMessage(db,taskId,proId,retry.id)});}
         return json({message:await sentMessage(db,taskId,proId,id)},201);
     }
     if(action==='quotes'&&quoteId){
-        if(!info.canAccept)throw new ApiError('FORBIDDEN',403);
-        const result=await db.prepare(`UPDATE tasks SET pro_id=?,status='assigned',accepted_quote_id=? WHERE id=? AND customer_id=? AND hidden=0 AND (status='open' OR (status='assigned' AND pro_id=?)) AND EXISTS(SELECT 1 FROM chat_quotes q JOIN bids b ON b.task_id=q.task_id AND b.pro_id=q.pro_id JOIN profiles p ON p.id=q.pro_id WHERE q.id=? AND q.task_id=tasks.id AND q.pro_id=? AND p.hidden=0)`).bind(proId,quoteId,taskId,user.id,proId,quoteId,proId).run();if(!result.meta.changes)throw new ApiError('INVALID_STATE',409);return json({ok:true});
+        if(user.id!==info.task.customerId)throw new ApiError('FORBIDDEN',403);
+        const clientId=textField(input.clientId,100,8);
+        if(input.expectedQuoteId!==null&&typeof input.expectedQuoteId!=='string')throw new ApiError('INVALID_INPUT');
+        const expected=input.expectedQuoteId===null?null:textField(input.expectedQuoteId,100);
+        const previous=await db.prepare('SELECT task_id AS taskId,quote_id AS quoteId,expected_quote_id AS expectedQuoteId FROM quote_acceptances WHERE customer_id=? AND client_id=?').bind(user.id,clientId).first<{taskId:string;quoteId:string;expectedQuoteId:string|null}>();
+        if(previous){if(previous.taskId!==taskId||previous.quoteId!==quoteId||previous.expectedQuoteId!==expected)throw new ApiError('IDEMPOTENCY_CONFLICT',409);return json({ok:true});}
+        if(!info.canAccept)throw new ApiError('INVALID_STATE',409);
+        const acceptanceId=crypto.randomUUID(),eventId=crypto.randomUUID();
+        const writes=[db.prepare(`INSERT INTO quote_acceptances(id,customer_id,client_id,task_id,quote_id,expected_quote_id,created_at)
+            SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks t JOIN chat_quotes q ON q.task_id=t.id JOIN bids b ON b.task_id=t.id AND b.pro_id=q.pro_id JOIN profiles p ON p.id=q.pro_id
+            WHERE t.id=? AND t.customer_id=? AND t.hidden=0 AND t.accepted_quote_id IS ? AND (t.status='open' OR (t.status='assigned' AND t.pro_id=?))
+            AND (t.status<>'open' OR t.reservation_expires_at IS NULL OR t.reservation_expires_at>?) AND q.id=? AND q.pro_id=? AND p.hidden=0 AND q.appointment_at>?)
+            ON CONFLICT(customer_id,client_id) DO NOTHING`).bind(acceptanceId,user.id,clientId,taskId,quoteId,expected,now,taskId,user.id,expected,proId,now,quoteId,proId,now),
+            db.prepare("UPDATE tasks SET pro_id=?,status='assigned',accepted_quote_id=? WHERE id=? AND EXISTS(SELECT 1 FROM quote_acceptances WHERE id=?)").bind(proId,quoteId,taskId,acceptanceId),
+            db.prepare("INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,kind,quote_id) SELECT ?,?,?,?,'quote_accepted',?,'quote_accepted',? WHERE EXISTS(SELECT 1 FROM quote_acceptances WHERE id=?)").bind(eventId,taskId,proId,user.id,now,quoteId,acceptanceId),
+            notificationStatement(db,proId,taskId,'quote_accepted',eventId,{sql:'EXISTS(SELECT 1 FROM messages WHERE id=?)',bindings:[eventId]})];
+        const [accepted]=await db.batch(writes);
+        if(!accepted.meta.changes){
+            const retry=await db.prepare('SELECT task_id AS taskId,quote_id AS quoteId,expected_quote_id AS expectedQuoteId FROM quote_acceptances WHERE customer_id=? AND client_id=?').bind(user.id,clientId).first<{taskId:string;quoteId:string;expectedQuoteId:string|null}>();
+            if(retry){if(retry.taskId!==taskId||retry.quoteId!==quoteId||retry.expectedQuoteId!==expected)throw new ApiError('IDEMPOTENCY_CONFLICT',409);return json({ok:true});}
+            throw new ApiError('QUOTE_CHANGED',409);
+        }
+        return json({ok:true});
     }
     if(action==='quotes'){
+        const clientId=textField(input.clientId,100,8);
+        const requestHash=await hash(JSON.stringify([taskId,proId,input.labor,input.materials,input.travel,input.scope,input.appointmentAt]));
+        const previous=await db.prepare('SELECT id,request_hash AS requestHash FROM chat_quotes WHERE pro_id=? AND client_id=?').bind(user.id,clientId).first<{id:string;requestHash:string}>();
+        if(previous){if(previous.requestHash!==requestHash)throw new ApiError('IDEMPOTENCY_CONFLICT',409);return json({quote:await db.prepare(`SELECT ${quoteColumns} FROM chat_quotes WHERE id=?`).bind(previous.id).first()});}
         if(!info.canQuote)throw new ApiError('FORBIDDEN',403);
         const amounts=['labor','materials','travel'].map(k=>{const n=numberField(input[k],0,10_000_000);if(!Number.isInteger(n))throw new ApiError('INVALID_INPUT');return n;});
         const scope=textField(input.scope,2000,5);const appointmentAt=textField(input.appointmentAt,40);const time=Date.parse(appointmentAt);if(!/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(appointmentAt)||!Number.isFinite(time)||time<=Date.now()||time>Date.now()+90*86400_000)throw new ApiError('INVALID_INPUT');const appointment=new Date(time).toISOString();
         let soloTravelFee:number|null=null;
         if(info.task.visitId){const visit=await db.prepare('SELECT individual_price AS solo,starts_at AS start,ends_at AS end FROM neighborhood_visits WHERE id=? AND pro_id=?').bind(info.task.visitId,proId).first<{solo:number;start:string;end:string}>();if(!visit||appointment<visit.start||appointment>visit.end||amounts[2]>visit.solo)throw new ApiError('INVALID_QUOTE');soloTravelFee=visit.solo;}
-        const id=crypto.randomUUID();const result=await db.prepare(`INSERT INTO chat_quotes(id,task_id,pro_id,labor,materials,travel,solo_travel_fee,scope,appointment_at,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND hidden=0 AND (status='open' OR (status='assigned' AND pro_id=?))) AND (SELECT COUNT(*) FROM chat_quotes WHERE task_id=? AND pro_id=?)<100`).bind(id,taskId,proId,...amounts,soloTravelFee,scope,appointment,now,taskId,proId,taskId,proId).run();if(!result.meta.changes)throw new ApiError('INVALID_STATE',409);
+        const id=crypto.randomUUID(),eventId=crypto.randomUUID();
+        const writes=[db.prepare(`INSERT INTO chat_quotes(id,task_id,pro_id,labor,materials,travel,solo_travel_fee,scope,appointment_at,created_at,client_id,request_hash)
+            SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND hidden=0 AND (status='open' OR (status='assigned' AND pro_id=?)) AND (status<>'open' OR reservation_expires_at IS NULL OR reservation_expires_at>?)) AND (SELECT COUNT(*) FROM chat_quotes WHERE task_id=? AND pro_id=?)<100
+            ON CONFLICT(pro_id,client_id) DO NOTHING`).bind(id,taskId,proId,...amounts,soloTravelFee,scope,appointment,now,clientId,requestHash,taskId,proId,now,taskId,proId),
+            db.prepare("INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,kind,quote_id) SELECT ?,?,?,?,'quote',?,'quote',? WHERE EXISTS(SELECT 1 FROM chat_quotes WHERE id=?)").bind(eventId,taskId,proId,user.id,now,id,id),
+            notificationStatement(db,info.task.customerId,taskId,'quote',eventId,{sql:'EXISTS(SELECT 1 FROM messages WHERE id=?)',bindings:[eventId]})];
+        const [result]=await db.batch(writes);
+        if(!result.meta.changes){const retry=await db.prepare('SELECT id,request_hash AS requestHash FROM chat_quotes WHERE pro_id=? AND client_id=?').bind(user.id,clientId).first<{id:string;requestHash:string}>();if(!retry)throw new ApiError('INVALID_STATE',409);if(retry.requestHash!==requestHash)throw new ApiError('IDEMPOTENCY_CONFLICT',409);return json({quote:await db.prepare(`SELECT ${quoteColumns} FROM chat_quotes WHERE id=?`).bind(retry.id).first()});}
         return json({quote:await db.prepare(`SELECT ${quoteColumns} FROM chat_quotes WHERE id=?`).bind(id).first()},201);
     }
     throw new ApiError('NOT_FOUND',404);

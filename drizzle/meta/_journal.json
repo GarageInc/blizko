@@ -50,6 +50,20 @@
       "when": 1794805814361,
       "tag": "0006_greedy_king_bedlam",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1794813973380,
+      "tag": "0007_chilly_hellcat",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1794814464640,
+      "tag": "0008_rainy_eternals",
+      "breakpoints": true
     }
   ]
 }
