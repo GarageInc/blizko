@@ -71,6 +71,13 @@
       "when": 1794818376863,
       "tag": "0009_young_moonstone",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1794819799601,
+      "tag": "0010_chemical_clea",
+      "breakpoints": true
     }
   ]
 }

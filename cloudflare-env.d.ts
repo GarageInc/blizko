@@ -1,5 +1,7 @@
 declare namespace Cloudflare {
     interface Env {
+        GOOGLE_SITE_VERIFICATION?: string;
+        YANDEX_SITE_VERIFICATION?: string;
         DB?: D1Database;
         BUCKET?: R2Bucket;
         APP_ORIGIN?: string;

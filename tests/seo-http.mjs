@@ -12,9 +12,9 @@ for(const category of ['plumbing','electrical','handyman']){
 }
 assert.equal((await fetch(`${origin}/services/unknown`)).status,404);
 const robots=await fetch(`${origin}/robots.txt`);assert.equal(robots.status,200);assert.ok((await robots.text()).includes(`${canonical}/sitemap.xml`));
-const sitemap=await fetch(`${origin}/sitemap.xml`);assert.equal(sitemap.status,200);const xml=await sitemap.text();assert.equal((xml.match(/<loc>/g)||[]).length,4);
+const sitemap=await fetch(`${origin}/sitemap.xml`);assert.equal(sitemap.status,200);const xml=await sitemap.text();assert.ok(xml.includes('<sitemapindex'));assert.ok(xml.includes('/sitemaps/pages.xml'));const pages=await (await fetch(`${origin}/sitemaps/pages.xml`)).text();for(const path of ['/','/services/plumbing','/services/electrical','/services/handyman'])assert.ok(pages.includes(`<loc>${canonical}${path}</loc>`));
 for(const path of ['/admin','/?tab=chats','/?lat=55&lng=37','/api/me']){
     const response=await fetch(`${origin}${path}`);assert.match(response.headers.get('X-Robots-Tag')||'',/noindex/);
 }
 const home=await (await fetch(origin)).text();for(const category of ['plumbing','electrical','handyman'])assert.ok(home.includes(`href="/services/${category}"`));
-console.log(JSON.stringify({status:'passed',checks:'SSR service pages,canonical,structured data,404,robots,4 sitemap URLs,private noindex,internal links'}));
+console.log(JSON.stringify({status:'passed',checks:'SSR service pages,canonical,structured data,404,robots,dynamic sitemap index,private noindex,internal links'}));

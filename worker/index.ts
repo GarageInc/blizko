@@ -1,3 +1,5 @@
+import {handlePublicDiscovery} from "../lib/server/public-discovery";
+import {publicPhoto} from "../lib/server/publication";
 import { deliverNotifications } from "../lib/server/notifications";
 import { runMaintenance } from "../lib/server/maintenance";
 import { hash, json } from "../lib/server/core";
@@ -13,6 +15,11 @@ const worker = {
       try { return json(await runMaintenance(env)); }
       catch { console.error(JSON.stringify({operation:"maintenance",code:"MAINTENANCE_FAILED"})); return json({error:{code:"MAINTENANCE_FAILED"}},500); }
     }
+    const publicPath=new URL(request.url).pathname;
+    try{
+      const discovery=await handlePublicDiscovery(request,env);if(discovery)return request.method==='HEAD'?new Response(null,discovery):discovery;
+      const photo=publicPath.match(/^\/media\/masters\/([\w-]{1,128})\/photo$/);if(photo&&['GET','HEAD'].includes(request.method))return publicPhoto(request,env,photo[1]);
+    }catch{console.error(JSON.stringify({operation:'public_discovery',code:'READ_FAILED'}));return new Response('Temporarily unavailable',{status:503,headers:{'Cache-Control':'no-store','X-Robots-Tag':'noindex'}});}
     let binding = ctx.props?.CONNECTORS;
     // Local preview emulates the same request-scoped capability. This branch and
     // the auxiliary service binding are absent from production builds.
@@ -38,6 +45,7 @@ const worker = {
     if(url.pathname==='/admin'||url.pathname.startsWith('/api/')||url.pathname.startsWith('/auth/')||url.pathname.includes('with-chatgpt')||(url.pathname==='/'&&url.search)){
       const privateResponse=new Response(response.body,response);privateResponse.headers.set('X-Robots-Tag','noindex, nofollow');if(!privateResponse.headers.get('Cache-Control')?.includes('no-store'))privateResponse.headers.set('Cache-Control','no-store');return privateResponse;
     }
+    if(url.pathname==='/masters'||url.pathname.startsWith('/masters/')){const live=new Response(response.body,response);live.headers.set('Cache-Control','no-store');if(url.search&&!(url.searchParams.size===1&&/^[1-9]\d{0,5}$/.test(url.searchParams.get('page')||'')))live.headers.set('X-Robots-Tag','noindex, follow');return live;}
     return response;
   },
 };

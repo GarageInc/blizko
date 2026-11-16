@@ -90,3 +90,10 @@ export const taskPhotos = sqliteTable("task_photos", {
 export const userDrafts=sqliteTable("user_drafts",{
     id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>users.id),deviceHash:text("device_hash").notNull(),context:text("context").notNull(),payload:text("payload").notNull(),revision:integer("revision").notNull(),updatedAt:text("updated_at").notNull(),
 },t=>[index("draft_owner_device").on(t.userId,t.deviceHash),index("draft_expiry").on(t.updatedAt)]);
+
+export const publicProfiles=sqliteTable("public_profiles",{
+    photoKey:text("photo_key"),photoUploadedAt:text("photo_uploaded_at"),
+    proId:text("pro_id").primaryKey().references(()=>profiles.id),published:integer("published").notNull().default(0),
+    name:text("name").notNull(),bio:text("bio").notNull(),city:text("city").notNull(),cityKey:text("city_key").notNull(),
+    yearsExperience:integer("years_experience"),photoUrl:text("photo_url"),updatedAt:text("updated_at").notNull(),
+},t=>[index("public_profile_city").on(t.published,t.cityKey)]);

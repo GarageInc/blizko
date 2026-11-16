@@ -10,7 +10,7 @@ async function permission(db:D1Database,taskId:string,user:User|null){
     if(!participant&&(!pro||task.status!=='open'||(task.invitedProId&&task.invitedProId!==user.id)))throw new ApiError('NOT_FOUND',404);
     return {task,canUpload:task.customerId===user.id&&task.status==='open'};
 }
-async function readPhoto(request:Request){
+export async function readPhoto(request:Request){
     const max=8*1024*1024;if(Number(request.headers.get('content-length'))>max)throw new ApiError('FILE_TOO_LARGE',413);
     const reader=request.body?.getReader();if(!reader)throw new ApiError('INVALID_FILE');const chunks:Uint8Array[]=[];let size=0;
     for(;;){const value=await reader.read();if(value.done)break;size+=value.value.length;if(size>max){await reader.cancel();throw new ApiError('FILE_TOO_LARGE',413);}chunks.push(value.value);}

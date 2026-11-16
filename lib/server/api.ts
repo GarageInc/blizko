@@ -1,3 +1,4 @@
+import {handlePublication} from "./publication.ts";
 import { browserDevice, deviceCookie } from "./device.ts";
 import { handleDrafts } from "./drafts.ts";
 import { handleLocations } from "./locations.ts";
@@ -78,6 +79,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         const response=json({ok:true});response.headers.append('Set-Cookie',cookie(request,'blizko_session','',0));response.headers.append('Set-Cookie',cookie(request,deviceCookie,'',0));return response;
     }
     const user = await currentUser(request, env, development);
+    const publicationResponse=await handlePublication(request,env,user,path);if(publicationResponse)return publicationResponse;
     const notificationResponse = await handleNotifications(request,env,user,path); if(notificationResponse) return notificationResponse;
     const photoResponse = await handleTaskPhotos(request,env,user,path); if(photoResponse) return photoResponse;
     const draftResponse=await handleDrafts(request,env,user,path);if(draftResponse)return draftResponse;

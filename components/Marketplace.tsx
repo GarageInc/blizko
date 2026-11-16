@@ -33,6 +33,7 @@ import { createExampleCatalog, shouldShowExampleCatalog } from "../lib/client/ex
 import { exampleWords } from "../lib/client/example-text";
 import { discoveryWords, taskSuggestions } from "../lib/client/discovery-text";
 import { useAppRoute } from "../lib/client/use-app-route";
+import PublicProfileSettings from "./PublicProfileSettings";
 import type {PhotoDraftStore} from "./TaskPhotos";
 import { notificationPath } from "../lib/client/mobile-navigation";
 import { parseRoute, routeUrl, type Dialog } from "../lib/client/navigation";
@@ -152,6 +153,7 @@ export default function Marketplace() {
     const [inboxChat,setInboxChat]=useState<{taskId:string;proId:string}|null>(null);
     const [invitedProId, setInvitedProId] = useState<string | null>(null);
     const [taskDraft, setTaskDraft] = useState<Record<string, string>>({});
+    const [publicationDirty,setPublicationDirty]=useState(false);
     const [profileDirty, setProfileDirty] = useState(false);
     const [profileDraft, setProfileDraft] = useState<Record<string, string>>(
         {},
@@ -168,7 +170,7 @@ export default function Marketplace() {
         const protect = (event: BeforeUnloadEvent) => {
             if (
                 !photoDrafts.current.entries.size &&
-                !profileDirty &&
+                !profileDirty && !publicationDirty &&
                 !Object.keys(taskDraft).length &&
                 ![...chatDrafts.current.values()].some(d => d.body || d.uploads.length || d.pendingSend || d.pendingQuote || d.quote) &&
                 ![...taskDrafts.current.values()].some(
@@ -181,7 +183,7 @@ export default function Marketplace() {
         };
         window.addEventListener("beforeunload", protect);
         return () => window.removeEventListener("beforeunload", protect);
-    }, [profileDirty, taskDraft]);
+    }, [profileDirty, publicationDirty, taskDraft]);
     useEffect(()=>{
         if(!('serviceWorker' in navigator))return;
         const open=(event:MessageEvent)=>{
@@ -189,12 +191,12 @@ export default function Marketplace() {
             if(!source||new URL(source.scriptURL,location.origin).href!==new URL('/sw.js',location.origin).href||event.data?.type!=='BLIZKO_OPEN_TASK')return;
             const path=notificationPath(event.data.path,location.origin);if(!path)return;
             event.ports[0]?.postMessage({handled:true});
-            const dirty=photoDrafts.current.entries.size||profileDirty||Object.keys(taskDraft).length||[...chatDrafts.current.values()].some(d=>d.body||d.uploads.length||d.pendingSend||d.pendingQuote||d.quote)||[...taskDrafts.current.values()].some(d=>d.message||d.bidMessage||d.comment||d.price);
+            const dirty=photoDrafts.current.entries.size||publicationDirty||profileDirty||Object.keys(taskDraft).length||[...chatDrafts.current.values()].some(d=>d.body||d.uploads.length||d.pendingSend||d.pendingQuote||d.quote)||[...taskDrafts.current.values()].some(d=>d.message||d.bidMessage||d.comment||d.price);
             if(dirty&&!window.confirm(lang==='ru'?'Перейти к уведомлению? Несохранённые изменения останутся в этой сессии.':lang==='de'?'Zur Benachrichtigung wechseln? Entwürfe bleiben in dieser Sitzung erhalten.':'Open notification? Drafts will remain in this session.'))return;
             navigate({...parseRoute(path.split('?')[1]||''),dialog:null,pro:null});
         };
         navigator.serviceWorker.addEventListener('message',open);return()=>navigator.serviceWorker.removeEventListener('message',open);
-    },[profileDirty,taskDraft,lang,navigate]);
+    },[profileDirty,publicationDirty,taskDraft,lang,navigate]);
     const profileGate = useRef(createRequestGate());
     const [ready, setReady] = useState(false);
     const [loadError, setLoadError] = useState("");
@@ -249,7 +251,7 @@ export default function Marketplace() {
     const close = useCallback(() => {
         if (modal === "pro") {
             setProfileDraft({});
-            setProfileDirty(false);
+            setProfileDirty(false);setPublicationDirty(false);
         }
         dismiss();
         setFormError("");
@@ -344,7 +346,7 @@ export default function Marketplace() {
         taskDrafts.current.clear();
         setTaskDraft({});
         setProfileDraft({});
-        setProfileDirty(false);
+        setProfileDirty(false);setPublicationDirty(false);
         let stale = false;
         if (me.user)
             void api<{ profile: Profile | null; }>("/profile")
@@ -1450,6 +1452,7 @@ export default function Marketplace() {
                     <span>.</span>
                 </a>
                 <p>{t.footer}</p>
+                <a href="/masters">{lang==='ru'?'Каталог мастеров':lang==='de'?'Fachkräfte':'Professional directory'}</a>
                 <a href="/services/plumbing">{t.plumbing}</a>
                 <a href="/services/electrical">{t.electrical}</a>
                 <a href="/services/handyman">{t.handyman}</a>
@@ -1544,7 +1547,7 @@ export default function Marketplace() {
                     closeLabel={t.close}
                     onClose={close}
                     backLabel={u.back}
-                    hasUnsavedChanges={(modal === "pro" && profileDirty) || (modal === "create" && Object.keys(taskDraft).length>0)}
+                    hasUnsavedChanges={(modal === "pro" && (profileDirty||publicationDirty)) || (modal === "create" && Object.keys(taskDraft).length>0)}
                     discardText={{
                         title: u.discard,
                         note: u.discardNote,
@@ -1952,6 +1955,7 @@ export default function Marketplace() {
                                     <Icon name="check" />
                                 </button>
                             </form>
+                            {userProfile&&<PublicProfileSettings onDirty={setPublicationDirty} key={me.user.id} userId={me.user.id} lang={lang}/>}
                         </>
                     )}
                     {modal === "area" && (
