@@ -142,7 +142,7 @@ function ChatSession({ lang, user, taskId, proId, onChanged, onDraftChange, draf
         const request = controller();
         try {
             await api(`${path}/read`, { method: "POST", body: JSON.stringify({ messageId: message.id }), signal: request.signal });
-            if (alive.current && !request.signal.aborted) { lastRead.current = message.id; changed.current?.(); }
+            if (alive.current && !request.signal.aborted) { lastRead.current = message.id; window.dispatchEvent(new Event("blizko:notifications-read")); changed.current?.(); }
         } catch { /* The next visible refresh retries the unread cursor. */ }
         finally { requests.current.delete(request); reading.current = false; }
     }
