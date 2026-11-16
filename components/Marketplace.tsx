@@ -42,6 +42,10 @@ import { profileLocation } from "../lib/client/profile-location";
 import Modal from "./Modal";
 import MobileInstall from "./MobileInstall";
 import TaskBoard from "./TaskBoard";
+import VisitsBoard from "./VisitsBoard";
+import ChatInbox from "./ChatInbox";
+import type { ChatDraft } from "../lib/client/chat-text";
+import type { Visit } from "../lib/server/visits";
 import type { WorkPoint } from "./LocalMap";
 const LocalMap = dynamic(() => import("./LocalMap"), {
     ssr: false,
@@ -139,6 +143,9 @@ export default function Marketplace() {
     const identityGate = useRef(createRequestGate());
     const [detailLoading, setDetailLoading] = useState(false);
     const [detailProfile, setDetailProfile] = useState<Profile | null>(null);
+    const [joinedVisit,setJoinedVisit]=useState<Visit|null>(null);
+    const [pendingVisitId,setPendingVisitId]=useState<string|null>(null);
+    const [inboxChat,setInboxChat]=useState<{taskId:string;proId:string}|null>(null);
     const [invitedProId, setInvitedProId] = useState<string | null>(null);
     const [taskDraft, setTaskDraft] = useState<Record<string, string>>({});
     const [profileDirty, setProfileDirty] = useState(false);
@@ -146,11 +153,13 @@ export default function Marketplace() {
         {},
     );
     const taskDrafts = useRef<TaskDrafts>(new Map());
+    const chatDrafts=useRef(new Map<string,ChatDraft>());
     useEffect(() => {
         const protect = (event: BeforeUnloadEvent) => {
             if (
                 !profileDirty &&
                 !Object.keys(taskDraft).length &&
+                ![...chatDrafts.current.values()].some(d => d.body || d.uploads.length || d.pendingSend) &&
                 ![...taskDrafts.current.values()].some(
                     (d) => d.message || d.bidMessage || d.comment || d.price,
                 )
@@ -293,6 +302,7 @@ export default function Marketplace() {
         void loadProfiles();
     }, [loadProfiles]);
     useEffect(() => {
+        setJoinedVisit(null);setPendingVisitId(null);setInboxChat(null);setInvitedProId(null);chatDrafts.current.clear();
         setOwnProfile(null);
         taskDrafts.current.clear();
         setTaskDraft({});
@@ -458,14 +468,27 @@ export default function Marketplace() {
             localStorage.setItem("blizko:language", next);
         } catch {}
     }
+    function joinVisit(visit: Visit) {
+        setJoinedVisit(visit);
+        setPendingVisitId(visit.id);
+        setTaskDraft(previous => ({...previous, area: visit.area || areaName, category: visit.category}));
+        locationGate.current.invalidate();
+        navigate({lat: visit.lat, lng: visit.lng, district: -1});
+        if (!me.user) {
+            try { sessionStorage.setItem("blizko:visit", visit.id); } catch {}
+        }
+        requireAuth("create", visit.category, visit.proId);
+    }
     function requireAuth(
         next: ModalKind,
         taskCategory?: Category,
         invitation?: string | null,
     ) {
         const target = invitation === undefined ? invitedProId : invitation;
-        if (next === "create" && invitation !== undefined)
+        if (next === "create" && invitation !== undefined) {
             setInvitedProId(invitation);
+            if(invitation===null){setJoinedVisit(null);setPendingVisitId(null);}
+        }
         if (next === "create" && taskCategory) setCategory(taskCategory);
         if (next === "pro") {
             if (!Object.keys(profileDraft).length) setProfileCoords(null);
@@ -523,6 +546,20 @@ export default function Marketplace() {
             const invited = sessionStorage.getItem("blizko:invited-pro");
             sessionStorage.removeItem("blizko:invited-pro");
             if (invited) setInvitedProId(invited);
+            const visitId = sessionStorage.getItem("blizko:visit");
+            sessionStorage.removeItem("blizko:visit");
+            if (visitId) {
+                setPendingVisitId(visitId);
+                void api<{ visits: Visit[] }>(`/visits?visitId=${encodeURIComponent(visitId)}`).then(result => {
+                    if (actorRef.current !== me.user?.id) return;
+                    const visit = result.visits[0];
+                    setJoinedVisit(visit || null);
+                    if (visit) {
+                        setTaskDraft(previous => ({...previous, area: visit.area || areaName, category: visit.category}));
+                        navigate({lat: visit.lat, lng: visit.lng, district: -1});
+                    }
+                }).catch(() => {});
+            }
             if (previous)
                 navigate({
                     ...parseRoute(previous.split("?")[1] || ""),
@@ -591,6 +628,7 @@ export default function Marketplace() {
                           lat: selectedArea[0],
                           lng: selectedArea[1],
                           invitedProId,
+                          visitId: pendingVisitId,
                       };
             const result = await api<{ task?: { id: string; }; }>(path, {
                 method,
@@ -598,6 +636,7 @@ export default function Marketplace() {
             });
             navigate({ dialog: null, pro: null }, true);
             setProfileDirty(false);
+            if(path!=="/profile"){setJoinedVisit(null);setPendingVisitId(null);try{sessionStorage.removeItem("blizko:visit");}catch{}}
             notify(path === "/profile" ? t.profileSaved : t.taskCreated);
             void refreshMe();
             void loadProfiles();
@@ -1371,7 +1410,9 @@ export default function Marketplace() {
                     <>
                         {tab === "mine" && me.user?.role === "pro" && userProfile && <NeighborhoodInsights profile={userProfile} lang={lang} t={t} onJobs={openNearbyJobs} />}
                     {tab === "mine" && <MobileInstall lang={lang} />}
-                    <TaskBoard
+                    {tab==='tasks' && <VisitsBoard lang={lang} user={me.user} profile={userProfile} center={{lat:center[0],lng:center[1]}} category={category} initialVisitId={typeof window==='undefined'?undefined:new URLSearchParams(window.location.search).get('visit')||undefined} onAuth={()=>requireAuth('login')} onProfileSetup={()=>requireAuth('pro')} onJoin={joinVisit} />}
+                    {tab==='mine' && me.user && <ChatInbox lang={lang} user={me.user} onOpen={(taskId,proId)=>{setInboxChat({taskId,proId});navigate({task:taskId,dialog:null,pro:null});}} />}
+                    <TaskBoard chatDrafts={chatDrafts.current} initialChatProId={inboxChat?.taskId===route.task?inboxChat.proId:null}
                         t={t}
                         lang={lang}
                         user={me.user}
@@ -1649,6 +1690,7 @@ export default function Marketplace() {
                                     {u.draft}
                                 </p>
                             )}
+                            {joinedVisit && <p className="small muted">{lang==='ru'?'Попутный выезд':lang==='de'?'Gemeinsamer Termin':'Shared visit'} · {new Date(joinedVisit.startsAt).toLocaleString(lang)} · {lang==='ru'?'Итоговую смету подтвердите в чате':lang==='de'?'Endpreis im Chat bestätigen':'Confirm final quote in chat'}</p>}
                             {invitedProId && (
                                 <div className="notice invitation-note">
                                     <Icon name="user" />
@@ -1664,7 +1706,7 @@ export default function Marketplace() {
                                         <button
                                             className="text-button"
                                             onClick={() =>
-                                                setInvitedProId(null)
+                                                {setInvitedProId(null);setJoinedVisit(null);setPendingVisitId(null);}
                                             }
                                         >
                                             {u.publicInstead}

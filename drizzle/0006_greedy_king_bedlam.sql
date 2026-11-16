@@ -1,0 +1,1 @@
+CREATE INDEX `task_visit` ON `tasks` (`visit_id`,`status`);
