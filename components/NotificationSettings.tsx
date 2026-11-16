@@ -4,24 +4,33 @@ import { api, post } from '../lib/client/api';
 import type { User } from '../lib/server/contracts';
 import type { Lang } from '../lib/client/i18n';
 import './pilot-support.css';
+import { pushRegistration } from '../lib/client/service-worker';
 const words={ru:{title:'Уведомления о заказах',enable:'Включить уведомления',disable:'Выключить на этом устройстве',hint:'Заявки, сообщения и сметы — даже когда приложение закрыто. Текст переписки не показываем.',unsupported:'Для уведомлений на iPhone установите приложение на экран «Домой». В других браузерах проверьте поддержку уведомлений.',denied:'Уведомления запрещены в настройках браузера. Разрешите их для этого сайта.',error:'Не удалось изменить настройки. Проверьте подключение и повторите.',waiting:'Сохраняем…',unavailable:'Уведомления ещё не настроены на сервере.'},en:{title:'Task notifications',enable:'Enable notifications',disable:'Disable on this device',hint:'Requests, messages and quotes even when the app is closed. Message text stays private.',unsupported:'On iPhone, add the app to your Home Screen. Other browsers must support push notifications.',denied:'Notifications are blocked. Allow them in your browser settings.',error:'Could not update settings. Check your connection and try again.',waiting:'Saving…',unavailable:'Push notifications are not configured yet.'},de:{title:'Auftragsbenachrichtigungen',enable:'Benachrichtigungen aktivieren',disable:'Auf diesem Gerät deaktivieren',hint:'Anfragen, Nachrichten und Angebote auch bei geschlossener App. Nachrichteninhalte bleiben privat.',unsupported:'Auf dem iPhone die App zum Home-Bildschirm hinzufügen. Andere Browser müssen Push unterstützen.',denied:'Benachrichtigungen sind blockiert. Erlauben Sie sie in den Browsereinstellungen.',error:'Einstellungen konnten nicht gespeichert werden. Verbindung prüfen und erneut versuchen.',waiting:'Speichern…',unavailable:'Push-Benachrichtigungen sind noch nicht eingerichtet.'}};
+async function localPushSubscription(){
+    if(!('serviceWorker'in navigator))return null;
+    return (await navigator.serviceWorker.getRegistration())?.pushManager?.getSubscription()||null;
+}
 export async function unsubscribeNotifications(){
-    if(!('serviceWorker' in navigator))return;const registration=await navigator.serviceWorker.getRegistration();const subscription=await registration?.pushManager?.getSubscription();
+    const subscription=await localPushSubscription();
     if(subscription){await api('/notifications/subscriptions',{method:'DELETE',body:JSON.stringify({endpoint:subscription.endpoint})});await subscription.unsubscribe();}
 }
+export async function logoutCurrentDevice(){
+    // Session and server-side device subscriptions are revoked in one server transaction.
+    await post('/auth/logout');
+    void localPushSubscription().then(subscription=>subscription?.unsubscribe()).catch(()=>{});
+}
 export default function NotificationSettings({user,lang}:{user:User;lang:Lang}){
-    const w=words[lang];const [config,setConfig]=useState<{pushConfigured:boolean;publicKey:string|null}|null>(null);const [enabled,setEnabled]=useState(false),[supported,setSupported]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+    const w=words[lang];const [config,setConfig]=useState<{pushConfigured:boolean;publicKey:string|null;deviceSubscribed?:boolean}|null>(null);const [enabled,setEnabled]=useState(false),[supported,setSupported]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
     useEffect(()=>{let alive=true;setConfig(null);setEnabled(false);const supports='serviceWorker'in navigator&&'PushManager'in window&&'Notification'in window;setSupported(supports);
-        void api<{pushConfigured:boolean;publicKey:string|null}>('/notifications').then(c=>{if(alive)setConfig(c);}).catch(()=>{if(alive)setError(w.error);});
-        if(supports)void navigator.serviceWorker.getRegistration().then(r=>r?.pushManager.getSubscription()).then(s=>{if(alive)setEnabled(Boolean(s));});
+        void api<{pushConfigured:boolean;publicKey:string|null;deviceSubscribed:boolean}>('/notifications').then(async c=>{if(alive)setConfig(c);if(supports){try{const subscription=await localPushSubscription();if(alive)setEnabled(Boolean(subscription&&c.deviceSubscribed));}catch{if(alive)setEnabled(false);}}}).catch(()=>{if(alive)setError(w.error);});
         return()=>{alive=false;};},[user.id,lang,w.error]);
     async function toggle(){setBusy(true);setError('');try{
         if(enabled){await unsubscribeNotifications();setEnabled(false);return;}
         if(!config?.publicKey)throw new Error();const permission=await Notification.requestPermission();if(permission!=='granted'){setError(w.denied);return;}
-        const registration=await navigator.serviceWorker.ready;const key=Uint8Array.from(atob(config.publicKey.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
+        const registration=await pushRegistration();const key=Uint8Array.from(atob(config.publicKey.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
         const subscription=await registration.pushManager.getSubscription()||await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
         try{await post('/notifications/subscriptions',{...subscription.toJSON(),lang});}catch(e){await subscription.unsubscribe();throw e;}setEnabled(true);
-    }catch{setError(w.error);}finally{setBusy(false);}}
+    }catch(error){setError(error instanceof Error&&/SW_/.test(error.message)?(lang==='ru'?'Не удалось подготовить уведомления. Проверьте сеть и повторите.':lang==='de'?'Benachrichtigungen konnten nicht vorbereitet werden. Verbindung prüfen und erneut versuchen.':'Could not prepare notifications. Check your connection and try again.'):w.error);}finally{setBusy(false);}}
     return <section className="pilot-notifications"><div><h3>{w.title}</h3><p>{!supported?w.unsupported:config&&!config.pushConfigured?w.unavailable:w.hint}</p></div><button type="button" className="outline-button" onClick={()=>void toggle()} disabled={busy||!supported||!config?.pushConfigured}>{busy?w.waiting:enabled?w.disable:w.enable}</button>{error&&<p className="pilot-error" role="alert">{error}</p>}</section>;
 }
 

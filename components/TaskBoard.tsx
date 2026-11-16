@@ -10,7 +10,7 @@ import { taskGuidance } from "../lib/client/task-guidance";
 import { createRequestGate } from "../lib/client/request-gate";
 import Modal from "./Modal";
 import ChatPanel from "./ChatPanel";
-import TaskPhotos from "./TaskPhotos";
+import TaskPhotos, {type PhotoDraftStore} from "./TaskPhotos";
 import type { ChatDraft } from "../lib/client/chat-text";
 import {
     readTaskDraft,
@@ -46,9 +46,11 @@ export default function TaskBoard({
     onShare,
     drafts,
     initialChatProId,
+    photoDrafts,
     chatDrafts,
 }: {
     initialChatProId?: string | null;
+    photoDrafts: PhotoDraftStore;
     chatDrafts: Map<string,ChatDraft>;
     t: Text;
     lang: Lang;
@@ -484,6 +486,7 @@ export default function TaskBoard({
                     }}
                     backLabel={u.back}
                     hasUnsavedChanges={Boolean(
+                        Boolean(user&&selectedId&&photoDrafts.entries.get(`${user.id}:${selectedId}`)?.length) ||
                         [...chatDrafts.entries()].some(([key,draft])=>key.includes(JSON.stringify(selectedId)) && Boolean(draft.quote || draft.pendingQuote || draft.body || draft.uploads.length || draft.pendingSend)) ||
                         message.trim() ||
                             (task?.status === "open" &&
@@ -567,7 +570,7 @@ export default function TaskBoard({
                                         {actionError}
                                     </p>
                                 )}
-                                {user && <TaskPhotos taskId={task.id} lang={lang} user={user} canUpload={owner && task.status === "open"} />}
+                                {user && <TaskPhotos store={photoDrafts} onDraftChange={onChatDraftChange} taskId={task.id} lang={lang} user={user} canUpload={owner && task.status === "open"} />}
                                 {(task as Task & {preferredTime?:string}).preferredTime && <p className="notice">{(task as Task & {preferredTime?:string}).preferredTime}</p>}
                                 {owner && ["open","assigned","completion_requested"].includes(task.status) && (
                                     <div className="cancel-task-control">

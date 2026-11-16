@@ -1,3 +1,4 @@
+import { browserDevice } from "./device.ts";
 import { buildPushPayload } from '@block65/webcrypto-web-push';
 import { ApiError, hash, json, readBody, textField } from './core.ts';
 import type { User } from './contracts.ts';
@@ -24,7 +25,8 @@ export async function handleNotifications(request:Request,env:Cloudflare.Env,use
     if(request.method==='GET'&&path==='notifications'){
         const rows=(await db.prepare('SELECT id,task_id AS taskId,kind,created_at AS createdAt,read_at AS readAt FROM notification_outbox WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 100').bind(user.id).all()).results;
         const counts=await db.prepare('SELECT (SELECT COUNT(*) FROM notification_outbox WHERE user_id=? AND read_at IS NULL) AS unread,(SELECT COUNT(*) FROM push_subscriptions WHERE user_id=?) AS subscriptionCount').bind(user.id,user.id).first();
-        return json({notifications:rows,...counts,pushConfigured:Boolean(env.VAPID_PUBLIC_KEY&&env.VAPID_PRIVATE_KEY&&env.APP_ORIGIN),publicKey:env.VAPID_PUBLIC_KEY||null});
+        const device=await browserDevice(request);const subscribed=device.setCookie?null:await db.prepare("SELECT id FROM push_subscriptions WHERE user_id=? AND device_hash=? LIMIT 1").bind(user.id,device.hash).first();
+        return json({notifications:rows,...counts,deviceSubscribed:Boolean(subscribed),pushConfigured:Boolean(env.VAPID_PUBLIC_KEY&&env.VAPID_PRIVATE_KEY&&env.APP_ORIGIN),publicKey:env.VAPID_PUBLIC_KEY||null});
     }
     if(request.method==='POST'&&path==='notifications/read'){
         const input=await readBody(request);const now=new Date().toISOString();
@@ -36,11 +38,11 @@ export async function handleNotifications(request:Request,env:Cloudflare.Env,use
         if(!env.VAPID_PUBLIC_KEY||!env.VAPID_PRIVATE_KEY)throw new ApiError('PUSH_UNAVAILABLE',503);
         const input=await readBody(request);const endpoint=validatePushEndpoint(input.endpoint);const keys=input.keys as Record<string,unknown>|undefined;
         const p256dh=decodeKey(keys?.p256dh,65),auth=decodeKey(keys?.auth,16);const lang=['ru','en','de'].includes(String(input.lang))?String(input.lang):'en';
-        const id=await hash(endpoint);const now=new Date().toISOString();
-        const result=await db.prepare(`INSERT INTO push_subscriptions(id,user_id,endpoint,p256dh,auth,lang,created_at) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM push_subscriptions WHERE user_id=?)<5 OR EXISTS(SELECT 1 FROM push_subscriptions WHERE id=? AND user_id=?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,p256dh=excluded.p256dh,auth=excluded.auth,lang=excluded.lang,created_at=excluded.created_at`).bind(id,user.id,endpoint,p256dh,auth,lang,now,user.id,id,user.id).run();
+        const id=await hash(endpoint);const now=new Date().toISOString();const device=await browserDevice(request);
+        const result=await db.prepare(`INSERT INTO push_subscriptions(id,user_id,endpoint,p256dh,auth,lang,created_at,device_hash) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM push_subscriptions WHERE user_id=?)<5 OR EXISTS(SELECT 1 FROM push_subscriptions WHERE id=? AND user_id=?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,p256dh=excluded.p256dh,auth=excluded.auth,lang=excluded.lang,created_at=excluded.created_at,device_hash=excluded.device_hash`).bind(id,user.id,endpoint,p256dh,auth,lang,now,device.hash,user.id,id,user.id).run();
         if(!result.meta.changes)throw new ApiError('SUBSCRIPTION_LIMIT',429);
         // Opt-in concerns future alerts; older events remain unread in the application.
-        await db.prepare('UPDATE notification_outbox SET delivered_at=? WHERE user_id=? AND delivered_at IS NULL AND created_at<?').bind(now,user.id,now).run();return json({ok:true});
+        await db.prepare('UPDATE notification_outbox SET delivered_at=? WHERE user_id=? AND delivered_at IS NULL AND created_at<?').bind(now,user.id,now).run();return json({ok:true},200,device.setCookie?{'Set-Cookie':device.setCookie}:{});
     }
     if(path==='notifications/subscriptions'&&request.method==='DELETE'){
         const input=await readBody(request);const endpoint=validatePushEndpoint(input.endpoint);await db.prepare('DELETE FROM push_subscriptions WHERE user_id=? AND endpoint=?').bind(user.id,endpoint).run();return json({ok:true});

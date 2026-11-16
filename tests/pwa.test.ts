@@ -70,3 +70,17 @@ test("offline fallback intercepts navigations only; API/auth and writes stay unt
     assert.ok(result);
     assert.equal(await (await result).text(), "offline explanation");
 });
+
+test('push click messages an existing app without reloading; missing receiver opens a separate window',async()=>{
+    for(const acknowledge of [true,false]){
+        const handlers:Record<string,(event:any)=>void>={};let focused=0,opened=0,posted=0;
+        runInNewContext(readFileSync(new URL('../public/sw.js',import.meta.url),'utf8'),{
+            self:{location:{origin:'https://blizko.test'},addEventListener:(name:string,handler:any)=>{handlers[name]=handler;}},URL,MessageChannel,
+            setTimeout:(fn:()=>void)=>setTimeout(fn,30),clearTimeout,
+            clients:{matchAll:async()=>[{url:'https://blizko.test/',visibilityState:'visible',navigate:()=>{throw new Error('must preserve editing client');},focus:async()=>{focused++;},postMessage:(data:any,ports:MessagePort[])=>{posted++;assert.equal(data.type,'BLIZKO_OPEN_TASK');if(acknowledge)ports[0].postMessage({handled:true});}}],openWindow:async()=>{opened++;}}
+        });
+        let pending:Promise<unknown>|undefined;
+        handlers.notificationclick({notification:{data:{url:'/?tab=mine&task=task123'},close(){}},waitUntil:(p:Promise<unknown>)=>{pending=p;}});await pending;
+        assert.equal(posted,1);assert.equal(focused,acknowledge?1:0);assert.equal(opened,acknowledge?0:1);
+    }
+});

@@ -32,7 +32,7 @@ assert.equal((await api("me", { cookie: pro })).data.isAdmin, false);
 assert.equal((await api("profile/neighborhood")).response.status, 401);
 const neighborhood = await api("profile/neighborhood", { cookie: pro });
 assert.equal(neighborhood.response.status, 200);
-assert.equal(neighborhood.data.neighborhood.radiusKm, 30);
+assert.equal(neighborhood.data.neighborhood.radiusKm, ownProfile.data.profile.serviceRadiusKm);
 assert.equal(neighborhood.data.neighborhood.category, ownProfile.data.profile.category);
 assert.ok(Number.isInteger(neighborhood.data.neighborhood.nearbyPros));
 assert.ok(neighborhood.data.neighborhood.nearbyPros >= 0);

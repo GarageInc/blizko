@@ -33,6 +33,8 @@ import { createExampleCatalog, shouldShowExampleCatalog } from "../lib/client/ex
 import { exampleWords } from "../lib/client/example-text";
 import { discoveryWords, taskSuggestions } from "../lib/client/discovery-text";
 import { useAppRoute } from "../lib/client/use-app-route";
+import type {PhotoDraftStore} from "./TaskPhotos";
+import { notificationPath } from "../lib/client/mobile-navigation";
 import { parseRoute, routeUrl, type Dialog } from "../lib/client/navigation";
 import { uxWords, serviceMatches } from "../lib/client/ux-text";
 import { visibleProfile } from "../lib/client/guest-profile";
@@ -45,7 +47,7 @@ import TaskBoard from "./TaskBoard";
 import CitySearch from "./CitySearch";
 import VisitsBoard from "./VisitsBoard";
 import ChatInbox from "./ChatInbox";
-import NotificationSettings, { unsubscribeNotifications, NotificationFeed } from "./NotificationSettings";
+import NotificationSettings, { logoutCurrentDevice, NotificationFeed } from "./NotificationSettings";
 import type { ChatDraft } from "../lib/client/chat-text";
 import type { Visit } from "../lib/server/visits";
 import type { WorkPoint } from "./LocalMap";
@@ -161,9 +163,11 @@ export default function Marketplace() {
     const pendingTask=useRef<{fingerprint:string;clientId:string}|null>(null);
     const words = {ru:{messages:"Сообщения",empty:"Реальных мастеров по этому запросу пока нет",here:"Искать здесь",point:"Укажите точку на карте или координаты",time:"Когда нужна помощь?",account:"Аккаунт"},en:{messages:"Messages",empty:"No real professionals match this search yet",here:"Search here",point:"Choose a map point or enter coordinates",time:"When do you need help?",account:"Account"},de:{messages:"Nachrichten",empty:"Noch keine echten Fachkräfte für diese Suche",here:"Hier suchen",point:"Kartenpunkt wählen oder Koordinaten eingeben",time:"Wann benötigen Sie Hilfe?",account:"Konto"}}[lang];
     const chatDrafts=useRef(new Map<string,ChatDraft>());
+    const photoDrafts=useRef<PhotoDraftStore>({generation:0,entries:new Map()});
     useEffect(() => {
         const protect = (event: BeforeUnloadEvent) => {
             if (
+                !photoDrafts.current.entries.size &&
                 !profileDirty &&
                 !Object.keys(taskDraft).length &&
                 ![...chatDrafts.current.values()].some(d => d.body || d.uploads.length || d.pendingSend || d.pendingQuote || d.quote) &&
@@ -178,6 +182,19 @@ export default function Marketplace() {
         window.addEventListener("beforeunload", protect);
         return () => window.removeEventListener("beforeunload", protect);
     }, [profileDirty, taskDraft]);
+    useEffect(()=>{
+        if(!('serviceWorker' in navigator))return;
+        const open=(event:MessageEvent)=>{
+            const source=event.source as ServiceWorker|null;
+            if(!source||new URL(source.scriptURL,location.origin).href!==new URL('/sw.js',location.origin).href||event.data?.type!=='BLIZKO_OPEN_TASK')return;
+            const path=notificationPath(event.data.path,location.origin);if(!path)return;
+            event.ports[0]?.postMessage({handled:true});
+            const dirty=photoDrafts.current.entries.size||profileDirty||Object.keys(taskDraft).length||[...chatDrafts.current.values()].some(d=>d.body||d.uploads.length||d.pendingSend||d.pendingQuote||d.quote)||[...taskDrafts.current.values()].some(d=>d.message||d.bidMessage||d.comment||d.price);
+            if(dirty&&!window.confirm(lang==='ru'?'Перейти к уведомлению? Несохранённые изменения останутся в этой сессии.':lang==='de'?'Zur Benachrichtigung wechseln? Entwürfe bleiben in dieser Sitzung erhalten.':'Open notification? Drafts will remain in this session.'))return;
+            navigate({...parseRoute(path.split('?')[1]||''),dialog:null,pro:null});
+        };
+        navigator.serviceWorker.addEventListener('message',open);return()=>navigator.serviceWorker.removeEventListener('message',open);
+    },[profileDirty,taskDraft,lang,navigate]);
     const profileGate = useRef(createRequestGate());
     const [ready, setReady] = useState(false);
     const [loadError, setLoadError] = useState("");
@@ -322,7 +339,7 @@ export default function Marketplace() {
     }, [loadProfiles]);
     useEffect(() => {
         pendingTask.current=null;setTaskLocked(false);
-        setJoinedVisit(null);setPendingVisitId(null);setInboxChat(null);setInvitedProId(null);chatDrafts.current.clear();
+        setJoinedVisit(null);setPendingVisitId(null);setInboxChat(null);setInvitedProId(null);chatDrafts.current.clear();photoDrafts.current.generation++;photoDrafts.current.entries.clear();
         setOwnProfile(null);
         taskDrafts.current.clear();
         setTaskDraft({});
@@ -1386,14 +1403,14 @@ export default function Marketplace() {
                 ) : (
                     <>
                         {tab === "mine" && me.user?.role === "pro" && userProfile && <NeighborhoodInsights profile={userProfile} lang={lang} t={t} onJobs={openNearbyJobs} />}
-                    {tab==='mine' && me.user && <section className="account-summary"><div><strong>{me.user.name}</strong><p>{me.user.role==='pro'?(lang==='ru'?'Мастер':lang==='de'?'Fachkraft':'Professional'):(lang==='ru'?'Заказчик':lang==='de'?'Auftraggeber':'Customer')}</p></div><button type="button" className="outline-button" onClick={()=>requireAuth('pro')}>{me.user.role==='pro'?(lang==='ru'?'Редактировать профиль':lang==='de'?'Profil bearbeiten':'Edit profile'):t.become}</button><button type="button" className="text-button" onClick={async()=>{try{await unsubscribeNotifications();await post('/auth/logout');await refreshMe();if(chatgptAvailable)window.location.href='/signout-with-chatgpt?return_to=/';}catch(error){notify(errorText((error as Error).message,t));}}}>{t.logout}</button></section>}
+                    {tab==='mine' && me.user && <section className="account-summary"><div><strong>{me.user.name}</strong><p>{me.user.role==='pro'?(lang==='ru'?'Мастер':lang==='de'?'Fachkraft':'Professional'):(lang==='ru'?'Заказчик':lang==='de'?'Auftraggeber':'Customer')}</p></div><button type="button" className="outline-button" onClick={()=>requireAuth('pro')}>{me.user.role==='pro'?(lang==='ru'?'Редактировать профиль':lang==='de'?'Profil bearbeiten':'Edit profile'):t.become}</button><button type="button" className="text-button" onClick={async()=>{try{await logoutCurrentDevice();await refreshMe();if(chatgptAvailable)window.location.href='/signout-with-chatgpt?return_to=/';}catch(error){notify(errorText((error as Error).message,t));}}}>{t.logout}</button></section>}
                     {tab === "mine" && <MobileInstall lang={lang} />}
                     {tab==='tasks' && <VisitsBoard lang={lang} user={me.user} profile={userProfile} center={{lat:center[0],lng:center[1]}} category={category} initialVisitId={typeof window==='undefined'?undefined:new URLSearchParams(window.location.search).get('visit')||undefined} onAuth={()=>requireAuth('login')} onProfileSetup={()=>requireAuth('pro')} onJoin={joinVisit} />}
                     {tab==='chats' && me.user && <ChatInbox lang={lang} user={me.user} onOpen={(taskId,proId)=>{setInboxChat({taskId,proId});navigate({tab:"mine",task:taskId,dialog:null,pro:null});}} />}
                     {tab==='chats' && me.user && <NotificationFeed user={me.user} lang={lang} onOpenTask={task=>navigate({tab:'mine',task,dialog:null,pro:null})}/>}
                     {tab === "chats" && !me.user && <button className="primary-button" onClick={()=>requireAuth("login")}>{t.login}</button>}
                     {tab === "mine" && me.user && <><NotificationSettings lang={lang} user={me.user}/><button className="outline-button" onClick={()=>requireAuth("pro")}>{me.user.role === "pro" ? mobileWords.profile : t.become}</button></>}
-                    {tab !== "chats" && <TaskBoard serviceRadiusKm={userProfile?.serviceRadiusKm||30} chatDrafts={chatDrafts.current} initialChatProId={inboxChat?.taskId===route.task?inboxChat.proId:null}
+                    {tab !== "chats" && <TaskBoard photoDrafts={photoDrafts.current} serviceRadiusKm={userProfile?.serviceRadiusKm||30} chatDrafts={chatDrafts.current} initialChatProId={inboxChat?.taskId===route.task?inboxChat.proId:null}
                         t={t}
                         lang={lang}
                         user={me.user}
@@ -1433,6 +1450,9 @@ export default function Marketplace() {
                     <span>.</span>
                 </a>
                 <p>{t.footer}</p>
+                <a href="/services/plumbing">{t.plumbing}</a>
+                <a href="/services/electrical">{t.electrical}</a>
+                <a href="/services/handyman">{t.handyman}</a>
                 <button onClick={() => setModal("pricing")}>
                     {t.paidTitle}
                     <Icon name="arrow" size={14} />
@@ -1443,8 +1463,7 @@ export default function Marketplace() {
                     <button
                         onClick={async () => {
                             try {
-                                await unsubscribeNotifications();
-            await post("/auth/logout");
+                                await logoutCurrentDevice();
                                 await refreshMe();
                                 if (chatgptAvailable)
                                     window.location.href =
@@ -1465,7 +1484,7 @@ export default function Marketplace() {
                     onClick={() => setTab("pros")}
                 >
                     <Icon name="map" size={20} />
-                    <span>{t.specialists}</span>
+                    <span>{lang==='ru'?'Мастера':lang==='de'?'Profis':'Pros'}</span>
                 </button>
                 <button
                     className={tab === "tasks" ? "active" : ""}
@@ -1484,9 +1503,9 @@ export default function Marketplace() {
                     onClick={() => setTab("mine")}
                 >
                     <Icon name="user" size={20} />
-                    <span>{t.myTasks}</span>
+                    <span>{lang==='ru'?'Мои':lang==='de'?'Meine':'Mine'}</span>
                 </button>
-                <button className={tab === "chats" ? "active" : ""} aria-current={tab === "chats" ? "page" : undefined} onClick={()=>setTab("chats")}><Icon name="message" size={20}/><span>{words.messages}{unread>0 ? ` (${unread})` : ""}</span></button>
+                <button className={tab === "chats" ? "active" : ""} aria-current={tab === "chats" ? "page" : undefined} onClick={()=>setTab("chats")}><Icon name="message" size={20}/><span>{lang==='ru'?'Чаты':'Chats'}{unread>0 ? ` (${Math.min(unread,99)}${unread>99?'+':''})` : ""}</span></button>
             </nav>
             {toast && (
                 <div className="toast" role="status">

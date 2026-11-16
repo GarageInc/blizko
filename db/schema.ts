@@ -76,6 +76,7 @@ export const quoteAcceptances = sqliteTable("quote_acceptances", {
     id:text("id").primaryKey(),customerId:text("customer_id").notNull().references(()=>users.id),clientId:text("client_id").notNull(),taskId:text("task_id").notNull().references(()=>tasks.id),quoteId:text("quote_id").notNull().references(()=>chatQuotes.id),expectedQuoteId:text("expected_quote_id"),createdAt:text("created_at").notNull(),
 },t=>[uniqueIndex("acceptance_retry").on(t.customerId,t.clientId),index("acceptance_task").on(t.taskId,t.createdAt)]);
 export const pushSubscriptions = sqliteTable("push_subscriptions", {
+    deviceHash:text("device_hash"),
     lang:text("lang").notNull().default("en"),
     id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>users.id),endpoint:text("endpoint").notNull().unique(),p256dh:text("p256dh").notNull(),auth:text("auth").notNull(),createdAt:text("created_at").notNull(),lastUsedAt:text("last_used_at"),
 },t=>[index("push_user").on(t.userId)]);
@@ -85,3 +86,7 @@ export const notificationOutbox = sqliteTable("notification_outbox", {
 export const taskPhotos = sqliteTable("task_photos", {
     id:text("id").primaryKey(),taskId:text("task_id").notNull().references(()=>tasks.id),uploaderId:text("uploader_id").notNull().references(()=>users.id),objectKey:text("object_key").notNull(),name:text("name").notNull(),mime:text("mime").notNull(),size:integer("size").notNull(),createdAt:text("created_at").notNull(),clientId:text("client_id"),requestHash:text("request_hash"),
 },t=>[uniqueIndex("task_photo_retry").on(t.uploaderId,t.clientId),index("task_photo_task").on(t.taskId)]);
+
+export const userDrafts=sqliteTable("user_drafts",{
+    id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>users.id),deviceHash:text("device_hash").notNull(),context:text("context").notNull(),payload:text("payload").notNull(),revision:integer("revision").notNull(),updatedAt:text("updated_at").notNull(),
+},t=>[index("draft_owner_device").on(t.userId,t.deviceHash),index("draft_expiry").on(t.updatedAt)]);
