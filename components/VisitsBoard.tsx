@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Category, Profile, User } from "../lib/server/contracts";
 import type { Visit } from "../lib/server/visits";
 import type { Lang } from "../lib/client/i18n";
-import { api } from "../lib/client/api";
+import { api, isUncertain } from "../lib/client/api";
 import Icon from "./Icon";
 import "./visits.css";
 
@@ -105,17 +105,21 @@ export default function VisitsBoard({ lang, user, profile, center, category = "a
     }, [load, editing, busy]);
     const money = (price: number) => new Intl.NumberFormat(lang, { style: "currency", currency: "RUB", maximumFractionDigits: 2 }).format(price);
     const date = (value: string) => new Intl.DateTimeFormat(lang, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+    const [publishLocked,setPublishLocked]=useState(false);
+    const publishRequest=useRef<{fingerprint:string;clientId:string}|null>(null);
     async function publish(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault(); if (busy) return;
         const form = new FormData(event.currentTarget), actor = viewer;
         setBusy(true); setError(""); setNotice("");
         try {
             const startsAt = new Date(String(form.get("startsAt"))), endsAt = new Date(String(form.get("endsAt")));
-            if (!Number.isFinite(startsAt.getTime()) || !Number.isFinite(endsAt.getTime())) throw new Error("INVALID_VISIT_TIME");
-            const response = await api<{ id: string }>("/visits", { method: "POST", body: JSON.stringify({ startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(), capacity: Number(form.get("capacity")), individualPrice: Number(form.get("individualPrice")), sharedPrice: Number(form.get("sharedPrice")) }) });
+            if (!publishLocked && (!Number.isFinite(startsAt.getTime()) || !Number.isFinite(endsAt.getTime()))) throw new Error("INVALID_VISIT_TIME");
+            const payload=publishLocked && publishRequest.current ? JSON.parse(publishRequest.current.fingerprint) : { startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(), capacity: Number(form.get("capacity")), individualPrice: Number(form.get("individualPrice")), sharedPrice: Number(form.get("sharedPrice")) }; const fingerprint=JSON.stringify(payload);if(publishRequest.current?.fingerprint!==fingerprint)publishRequest.current={fingerprint,clientId:crypto.randomUUID()};
+            const response = await api<{ id: string }>("/visits", { method: "POST", body: JSON.stringify({...payload,clientId:publishRequest.current.clientId}) });
+            publishRequest.current=null;setPublishLocked(false);
             if (viewerRef.current !== actor) return;
             setEditing(false); setDirty(false); setNotice(t.success); setVisitId(response.id); setMine(true);
-        } catch (e) { if (viewerRef.current === actor) setError((e as Error).message); }
+        } catch (e) { const uncertain=isUncertain(e);setPublishLocked(uncertain);if(!uncertain)publishRequest.current=null;if (viewerRef.current === actor) setError((e as Error).message); }
         finally { setBusy(false); }
     }
     async function cancel(id: string) {
@@ -141,11 +145,11 @@ export default function VisitsBoard({ lang, user, profile, center, category = "a
         {notice && <p className="visits-notice" role="status">{notice}</p>}
         {error && <div className="visits-error" role="alert"><p>{errorLabel(error)}</p>{!editing && <button onClick={() => void load()}>{t.retry}</button>}</div>}
         {editing && user && <section className="visits-editor" aria-labelledby="visit-editor-title"><div className="visits-editor-heading"><h3 id="visit-editor-title">{t.newTitle}</h3><button className="icon-button" aria-label={t.close} disabled={busy} onClick={() => { if (!dirty || window.confirm(t.discard)) { setEditing(false); setDirty(false); } }}><Icon name="close" /></button></div>
-            {profileLoading ? <p role="status">{t.profileLoading}</p> : !savedProfile || savedProfile.hidden || !savedProfile.area ? <div className="visits-empty"><p>{t.profile}</p><button className="primary-button" onClick={onProfileSetup}>{t.setup}</button></div> : <form onSubmit={publish} onChange={() => setDirty(true)}>
+            {profileLoading ? <p role="status">{t.profileLoading}</p> : !savedProfile || savedProfile.hidden || !savedProfile.area ? <div className="visits-empty"><p>{t.profile}</p><button className="primary-button" onClick={onProfileSetup}>{t.setup}</button></div> : <form onSubmit={publish} onChange={() => setDirty(true)}><fieldset className="draft-fields" disabled={publishLocked}>
                 <p className="visits-saved-area"><Icon name={savedProfile.category} size={18} />{t[savedProfile.category]} · {savedProfile.area}</p><p className="visits-help">{t.savingNote}</p>
                 <div className="visits-form-grid"><label>{t.dateStart}<input type="datetime-local" name="startsAt" required disabled={busy} /></label><label>{t.dateEnd}<input type="datetime-local" name="endsAt" required disabled={busy} /></label></div><p className="visits-help">{t.localTime} ({timezone}). {t.window}</p>
                 <label>{t.capacity}<select name="capacity" defaultValue="3" disabled={busy}>{[2, 3, 4, 5, 6].map(value => <option key={value} value={value}>{value}</option>)}</select></label>
-                <fieldset><legend>{t.prices}</legend><div className="visits-form-grid"><label>{t.individual}<input type="number" name="individualPrice" required min="0" max="10000000" step="0.01" inputMode="decimal" disabled={busy} /></label><label>{t.shared}<input type="number" name="sharedPrice" required min="0" max="10000000" step="0.01" inputMode="decimal" disabled={busy} /></label></div></fieldset><p className="visits-terms">{t.terms}</p><button className="primary-button" disabled={busy}>{busy ? t.saving : t.save}<Icon name="arrow" size={18} /></button>
+                <fieldset><legend>{t.prices}</legend><div className="visits-form-grid"><label>{t.individual}<input type="number" name="individualPrice" required min="0" max="10000000" step="0.01" inputMode="decimal" disabled={busy} /></label><label>{t.shared}<input type="number" name="sharedPrice" required min="0" max="10000000" step="0.01" inputMode="decimal" disabled={busy} /></label></div></fieldset><p className="visits-terms">{t.terms}</p></fieldset><button className="primary-button" disabled={busy}>{busy ? t.saving : t.save}<Icon name="arrow" size={18} /></button>
             </form>}
         </section>}
         {visitId && <div className="visits-shared"><span>{t.sharedView}</span><button onClick={() => { setVisitId(""); setMine(false); }}>{t.all}<Icon name="arrow" size={16} /></button></div>}

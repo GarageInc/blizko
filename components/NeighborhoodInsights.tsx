@@ -50,7 +50,7 @@ export default function NeighborhoodInsights({ profile, lang, t, onJobs }: {
                             <div><dt>{d.peers}</dt><dd>{numbers.format(current.value.nearbyPros)}</dd></div>
                             <div><dt>{d.demand}</dt><dd>{numbers.format(current.value.openTasks)}</dd></div>
                         </dl>
-                        <p className="neighborhood-note">{d.neighborhoodHelp}</p>
+                        <p className="neighborhood-note">{d.neighborhoodHelp.replace("30",String(current.value.radiusKm))}</p>
                         {current.value.openTasks === 0 && <p className="neighborhood-empty">{d.noDemand}</p>}
                     </>
                 )}

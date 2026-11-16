@@ -10,7 +10,7 @@ export type Dialog =
     | "report"
     | null;
 export interface AppRoute {
-    tab: "pros" | "tasks" | "mine";
+    tab: "pros" | "tasks" | "mine" | "chats";
     dialog: Dialog;
     pro: string | null;
     task: string | null;
@@ -19,6 +19,8 @@ export interface AppRoute {
     lat: number | null;
     lng: number | null;
     district: number;
+    radiusKm: number;
+    areaLabel: string;
     available: boolean;
     verified: boolean;
     sort: "distance" | "rating";
@@ -44,6 +46,8 @@ export const defaultRoute: AppRoute = {
     lat: null,
     lng: null,
     district: 0,
+    radiusKm: 30,
+    areaLabel: "",
     available: false,
     verified: false,
     sort: "distance",
@@ -78,7 +82,9 @@ export function parseRoute(search: string): AppRoute {
         lat: hasPoint ? Math.round(lat * 100) / 100 : null,
         lng: hasPoint ? Math.round(lng * 100) / 100 : null,
         district: [-1, 0, 1, 2, 3].includes(district) ? district : 0,
+        radiusKm: Math.min(100, Math.max(1, Number(p.get("radiusKm")) || 30)),
         tab:
+            p.get("tab") === "chats" && !task ? "chats" :
             p.get("tab") === "mine"
                 ? "mine"
                 : p.get("tab") === "tasks" || task
@@ -92,6 +98,7 @@ export function parseRoute(search: string): AppRoute {
         )
             ? (p.get("category") as Category)
             : "all",
+        areaLabel: (p.get("area") || "").replace(/[\x00-\x1f\x7f]/g, "").slice(0, 160),
         q: (p.get("q") || "").slice(0, 100),
         available: p.get("available") === "1",
         verified: p.get("verified") === "1",
@@ -115,6 +122,8 @@ export function routeUrl(current: string, route: AppRoute): string {
         "lat",
         "lng",
         "district",
+        "radiusKm",
+        "area",
     ])
         p.delete(k);
     if (route.tab !== "pros") p.set("tab", route.tab);
@@ -127,6 +136,8 @@ export function routeUrl(current: string, route: AppRoute): string {
         p.set("lng", String(Math.round(route.lng * 100) / 100));
     }
     if (route.district !== 0) p.set("district", String(route.district));
+    if (route.areaLabel) p.set("area",route.areaLabel);
+    if (route.radiusKm !== 30) p.set("radiusKm", String(route.radiusKm));
     if (route.category !== "all") p.set("category", route.category);
     if (route.q) p.set("q", route.q);
     if (route.available) p.set("available", "1");

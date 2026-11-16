@@ -1,7 +1,10 @@
 export class ApiError extends Error {
-    constructor(public code: string) {
-        super(code);
-    }
+    code: string;
+    status: number;
+    constructor(code: string, status = 0) { super(code); this.code = code; this.status = status; }
+}
+export function isUncertain(error: unknown): boolean {
+    return !(error instanceof ApiError) || error.status === 0 || error.status >= 500 || error.code === "NETWORK_ERROR";
 }
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
     let response: Response;
@@ -22,7 +25,7 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
     } catch {
         throw new ApiError("NETWORK_ERROR");
     }
-    if (!response.ok) throw new ApiError(data.error?.code || "UNKNOWN");
+    if (!response.ok) throw new ApiError(data.error?.code || "UNKNOWN", response.status);
     return data as T;
 }
 export function post<T>(path: string, data: unknown = {}): Promise<T> {

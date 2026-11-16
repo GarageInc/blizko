@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { User } from "../lib/server/contracts";
 import type { Lang } from "../lib/client/i18n";
 import { api, ApiError } from "../lib/client/api";
-import { chatWords, type ChatThread } from "../lib/client/chat-text";
+import { chatWords, chatEventText, type ChatThread } from "../lib/client/chat-text";
 import Icon from "./Icon";
 import "./chat.css";
 
@@ -70,7 +70,7 @@ function InboxSession({ lang, user, onOpen }: Props) {
             {threads.map((thread) => <li key={`${thread.taskId}:${thread.proId}`}>
                 <button type="button" className="bz-thread" onClick={() => onOpen(thread.taskId, thread.proId)}>
                     <span className="bz-chat-avatar" aria-hidden="true">{thread.peer.avatarUrl ? <img src={thread.peer.avatarUrl} alt="" width={48} height={48} loading="lazy" referrerPolicy="no-referrer" /> : thread.peer.name.trim().slice(0, 1).toLocaleUpperCase(lang)}</span>
-                    <span className="bz-thread-copy"><strong>{thread.peer.name}</strong><span className="bz-thread-task">{thread.title}</span><span className="bz-thread-preview">{thread.lastMessage?.senderId === user.id ? `${w.you}: ` : ""}{thread.lastMessage ? thread.lastMessage.body || w.attachmentOnly : w.noMessages}</span></span>
+                    <span className="bz-thread-copy"><strong>{thread.peer.name}</strong><span className="bz-thread-task">{thread.title}</span><span className="bz-thread-preview">{thread.lastMessage?.senderId === user.id ? `${w.you}: ` : ""}{thread.lastMessage ? chatEventText(thread.lastMessage.kind,lang) || thread.lastMessage.body || w.attachmentOnly : w.noMessages}</span></span>
                     <span className="bz-thread-side">{thread.lastMessage && <time dateTime={thread.lastMessage.createdAt}>{new Date(thread.lastMessage.createdAt).toLocaleDateString(lang, { day: "numeric", month: "short" })}</time>}{thread.unread > 0 && <span className="bz-unread" aria-label={`${thread.unread} ${w.unread}`}>{thread.unread > 99 ? "99+" : thread.unread}</span>}{thread.status === "cancelled" && <span className="bz-thread-closed">{w.closed}</span>}</span>
                 </button>
             </li>)}

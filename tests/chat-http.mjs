@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 const origin=process.argv[2]||'http://127.0.0.1:5188';
 if(!['localhost','127.0.0.1','[::1]'].includes(new URL(origin).hostname))throw new Error('Loopback development server required');
-async function api(path,method='GET',body,cookie){const response=await fetch(`${origin}/api/${path}`,{method,headers:{Origin:origin,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});return {response,data:await response.json()};}
+async function api(path,method='GET',body,cookie){if(method==='POST'&&(path==='tasks'||path==='visits'||path.endsWith('/quotes')))body={...body,clientId:body?.clientId||crypto.randomUUID()};const response=await fetch(`${origin}/api/${path}`,{method,headers:{Origin:origin,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});return {response,data:await response.json()};}
 assert.equal((await api('auth/providers')).data.demoAvailable,true);
 const c=await api('auth/demo','POST',{role:'customer'}),p=await api('auth/demo','POST',{role:'pro'});
 const customer=c.response.headers.get('set-cookie').split(';')[0],pro=p.response.headers.get('set-cookie').split(';')[0],proId=p.data.user.id;
@@ -22,7 +22,7 @@ assert.equal((await fetch(`${origin}${file.url}`)).status,401);
 const inbox=(await api('chats','GET',undefined,customer)).data;assert.equal(inbox.threads.find(t=>t.taskId===taskId).unread,1);
 assert.equal((await api(`${path}/read`,'POST',{messageId:sent.data.message.id},customer)).response.status,200);
 const quote=await api(`${path}/quotes`,'POST',{labor:1200,materials:0,travel:500,scope:'Local-only fixed quote for a shared visit',appointmentAt:start},pro);assert.equal(quote.response.status,201);
-assert.equal((await api(`${path}/quotes/${quote.data.quote.id}/accept`,'POST',{},customer)).response.status,200);
+assert.equal((await api(`${path}/quotes/${quote.data.quote.id}/accept`,'POST',{clientId:crypto.randomUUID(),expectedQuoteId:null},customer)).response.status,200);
 const agreement=(await api(path,'GET',undefined,customer)).data;assert.equal(agreement.acceptedQuoteId,quote.data.quote.id);assert.equal(agreement.task.status,'assigned');assert.equal(agreement.messages[0].attachments[0].id,file.id);
 await api(`visits/${visitId}`,'PATCH',{status:'cancelled'},pro);
 assert.equal((await api(path,'GET',undefined,customer)).data.acceptedQuoteId,quote.data.quote.id);

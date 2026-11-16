@@ -18,22 +18,25 @@ export const oauthStates = sqliteTable("oauth_states", {
     returnTo: text("return_to").notNull().default("/"),
 });
 export const profiles = sqliteTable("profiles", {
+    availabilityUpdatedAt:text("availability_updated_at"),serviceRadiusKm:integer("service_radius_km").notNull().default(30),
     id: text("id").primaryKey().references(() => users.id), category: text("category").notNull(), bio: text("bio").notNull(),
     priceFrom: real("price_from").notNull(), lat: real("lat").notNull(), lng: real("lng").notNull(), area: text("area").notNull(),
     available: integer("available").notNull().default(1), hidden: integer("hidden").notNull().default(0),
 }, t => [index("profile_search").on(t.hidden, t.category, t.lat, t.lng), check("profile_price", sql`${t.priceFrom} >= 0`)]);
 export const neighborhoodVisits = sqliteTable("neighborhood_visits", {
+    clientId: text("client_id"), requestHash: text("request_hash"),
     id: text("id").primaryKey(), proId: text("pro_id").notNull().references(() => users.id), category: text("category").notNull(), area: text("area").notNull(),
     startsAt: text("starts_at").notNull(), endsAt: text("ends_at").notNull(), capacity: integer("capacity").notNull(), individualPrice: real("individual_price").notNull(), sharedPrice: real("shared_price").notNull(),
     lat: real("lat").notNull(), lng: real("lng").notNull(), status: text("status").notNull().default("open"), createdAt: text("created_at").notNull(),
-}, t => [index("visits_upcoming").on(t.status,t.startsAt),index("visits_pro").on(t.proId,t.startsAt)]);
+}, t => [index("visits_upcoming").on(t.status,t.startsAt),index("visits_pro").on(t.proId,t.startsAt),uniqueIndex("visit_retry").on(t.proId,t.clientId)]);
 export const tasks = sqliteTable("tasks", {
+    clientId:text("client_id"),requestHash:text("request_hash"),reservationExpiresAt:text("reservation_expires_at"),replacementTaskId:text("replacement_task_id"),replacesTaskId:text("replaces_task_id"),replacementReason:text("replacement_reason"),preferredTime:text("preferred_time"),
     visitId: text("visit_id").references(() => neighborhoodVisits.id), acceptedQuoteId: text("accepted_quote_id"),
     id: text("id").primaryKey(), customerId: text("customer_id").notNull().references(() => users.id), proId: text("pro_id").references(() => users.id), invitedProId: text("invited_pro_id").references(() => users.id),
     title: text("title").notNull(), description: text("description").notNull(), category: text("category").notNull(),
     lat: real("lat").notNull(), lng: real("lng").notNull(), area: text("area").notNull(), budget: real("budget"),
     status: text("status").notNull().default("open"), createdAt: text("created_at").notNull(), hidden: integer("hidden").notNull().default(0), disputeReason: text("dispute_reason"), completedAt: text("completed_at"), shareLocation: integer("share_location").notNull().default(0),
-}, t => [index("task_search").on(t.hidden, t.status, t.category), index("task_customer").on(t.customerId), index("task_pro").on(t.proId), index("task_invited_pro").on(t.invitedProId, t.status),index("task_visit").on(t.visitId,t.status)]);
+}, t => [index("task_search").on(t.hidden, t.status, t.category), index("task_customer").on(t.customerId), index("task_pro").on(t.proId), index("task_invited_pro").on(t.invitedProId, t.status),index("task_visit").on(t.visitId,t.status),uniqueIndex("task_retry").on(t.customerId,t.clientId),uniqueIndex("task_replacement").on(t.replacesTaskId)]);
 export const bids = sqliteTable("bids", {
     id: text("id").primaryKey(), taskId: text("task_id").notNull().references(() => tasks.id), proId: text("pro_id").notNull().references(() => users.id),
     price: real("price"), message: text("message").notNull(), createdAt: text("created_at").notNull(), createdDay: text("created_day").notNull(),
@@ -43,6 +46,7 @@ export const reviews = sqliteTable("reviews", {
     proId: text("pro_id").notNull().references(() => users.id), rating: integer("rating").notNull(), comment: text("comment").notNull(), createdAt: text("created_at").notNull(), hidden: integer("hidden").notNull().default(0),
 }, t => [uniqueIndex("one_review_per_task").on(t.taskId), index("review_pro").on(t.proId), check("review_rating", sql`${t.rating} BETWEEN 1 AND 5`), check("review_not_self", sql`${t.authorId} <> ${t.proId}`)]);
 export const messages = sqliteTable("messages", {
+    kind:text("kind").notNull().default("text"),quoteId:text("quote_id"),
     threadProId: text("thread_pro_id").references(() => users.id), clientId: text("client_id"),
     id: text("id").primaryKey(), taskId: text("task_id").notNull().references(() => tasks.id), senderId: text("sender_id").notNull().references(() => users.id), body: text("body").notNull(), createdAt: text("created_at").notNull(),
 }, t => [index("message_task").on(t.taskId, t.createdAt), index("message_thread").on(t.taskId,t.threadProId,t.createdAt), uniqueIndex("message_retry").on(t.senderId,t.clientId)]);
@@ -60,8 +64,24 @@ export const chatReads = sqliteTable("chat_reads", {
     id: text("id").primaryKey(), taskId: text("task_id").notNull().references(() => tasks.id), proId: text("pro_id").notNull().references(() => users.id), userId: text("user_id").notNull().references(() => users.id), lastReadAt: text("last_read_at").notNull(), lastReadId: text("last_read_id").notNull(),
 },t=>[uniqueIndex("chat_read_owner").on(t.taskId,t.proId,t.userId)]);
 export const attachments = sqliteTable("attachments", {
+    clientId:text("client_id"),requestHash:text("request_hash"),
     id:text("id").primaryKey(),taskId:text("task_id").notNull().references(()=>tasks.id),proId:text("pro_id").notNull().references(()=>users.id),uploaderId:text("uploader_id").notNull().references(()=>users.id),messageId:text("message_id").references(()=>messages.id),objectKey:text("object_key").notNull(),name:text("name").notNull(),mime:text("mime").notNull(),size:integer("size").notNull(),createdAt:text("created_at").notNull(),
-},t=>[index("attachment_message").on(t.messageId),index("attachment_uploads").on(t.uploaderId,t.createdAt)]);
+},t=>[index("attachment_message").on(t.messageId),index("attachment_uploads").on(t.uploaderId,t.createdAt),uniqueIndex("attachment_retry").on(t.uploaderId,t.clientId)]);
 export const chatQuotes = sqliteTable("chat_quotes", {
+    clientId:text("client_id"),requestHash:text("request_hash"),
     id:text("id").primaryKey(),taskId:text("task_id").notNull().references(()=>tasks.id),proId:text("pro_id").notNull().references(()=>users.id),labor:integer("labor").notNull(),materials:integer("materials").notNull(),travel:integer("travel").notNull(),soloTravelFee:real("solo_travel_fee"),scope:text("scope").notNull(),appointmentAt:text("appointment_at").notNull(),createdAt:text("created_at").notNull(),
-},t=>[index("quote_thread").on(t.taskId,t.proId,t.createdAt)]);
+},t=>[index("quote_thread").on(t.taskId,t.proId,t.createdAt),uniqueIndex("quote_retry").on(t.proId,t.clientId)]);
+
+export const quoteAcceptances = sqliteTable("quote_acceptances", {
+    id:text("id").primaryKey(),customerId:text("customer_id").notNull().references(()=>users.id),clientId:text("client_id").notNull(),taskId:text("task_id").notNull().references(()=>tasks.id),quoteId:text("quote_id").notNull().references(()=>chatQuotes.id),expectedQuoteId:text("expected_quote_id"),createdAt:text("created_at").notNull(),
+},t=>[uniqueIndex("acceptance_retry").on(t.customerId,t.clientId),index("acceptance_task").on(t.taskId,t.createdAt)]);
+export const pushSubscriptions = sqliteTable("push_subscriptions", {
+    lang:text("lang").notNull().default("en"),
+    id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>users.id),endpoint:text("endpoint").notNull().unique(),p256dh:text("p256dh").notNull(),auth:text("auth").notNull(),createdAt:text("created_at").notNull(),lastUsedAt:text("last_used_at"),
+},t=>[index("push_user").on(t.userId)]);
+export const notificationOutbox = sqliteTable("notification_outbox", {
+    id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>users.id),taskId:text("task_id").references(()=>tasks.id),kind:text("kind").notNull(),createdAt:text("created_at").notNull(),deliveredAt:text("delivered_at"),attempts:integer("attempts").notNull().default(0),nextAttemptAt:text("next_attempt_at"),readAt:text("read_at"),leaseUntil:text("lease_until"),
+},t=>[index("notification_pending").on(t.deliveredAt,t.nextAttemptAt),index("notification_user").on(t.userId,t.createdAt)]);
+export const taskPhotos = sqliteTable("task_photos", {
+    id:text("id").primaryKey(),taskId:text("task_id").notNull().references(()=>tasks.id),uploaderId:text("uploader_id").notNull().references(()=>users.id),objectKey:text("object_key").notNull(),name:text("name").notNull(),mime:text("mime").notNull(),size:integer("size").notNull(),createdAt:text("created_at").notNull(),clientId:text("client_id"),requestHash:text("request_hash"),
+},t=>[uniqueIndex("task_photo_retry").on(t.uploaderId,t.clientId),index("task_photo_task").on(t.taskId)]);

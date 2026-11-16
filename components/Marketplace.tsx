@@ -8,7 +8,7 @@ import type {
     AuthProvider,
     Category,
 } from "../lib/server/contracts";
-import { api, post } from "../lib/client/api";
+import { api, post, isUncertain } from "../lib/client/api";
 import {
     canApplyEntryLocation,
     createEntryLocator,
@@ -42,8 +42,10 @@ import { profileLocation } from "../lib/client/profile-location";
 import Modal from "./Modal";
 import MobileInstall from "./MobileInstall";
 import TaskBoard from "./TaskBoard";
+import CitySearch from "./CitySearch";
 import VisitsBoard from "./VisitsBoard";
 import ChatInbox from "./ChatInbox";
+import NotificationSettings, { unsubscribeNotifications, NotificationFeed } from "./NotificationSettings";
 import type { ChatDraft } from "../lib/client/chat-text";
 import type { Visit } from "../lib/server/visits";
 import type { WorkPoint } from "./LocalMap";
@@ -153,13 +155,18 @@ export default function Marketplace() {
         {},
     );
     const taskDrafts = useRef<TaskDrafts>(new Map());
+    const [mapPoint,setMapPoint]=useState<{lat:number;lng:number}|null>(null);
+    const [unread,setUnread]=useState(0);
+    const [taskLocked,setTaskLocked]=useState(false);
+    const pendingTask=useRef<{fingerprint:string;clientId:string}|null>(null);
+    const words = {ru:{messages:"Сообщения",empty:"Реальных мастеров по этому запросу пока нет",here:"Искать здесь",point:"Укажите точку на карте или координаты",time:"Когда нужна помощь?",account:"Аккаунт"},en:{messages:"Messages",empty:"No real professionals match this search yet",here:"Search here",point:"Choose a map point or enter coordinates",time:"When do you need help?",account:"Account"},de:{messages:"Nachrichten",empty:"Noch keine echten Fachkräfte für diese Suche",here:"Hier suchen",point:"Kartenpunkt wählen oder Koordinaten eingeben",time:"Wann benötigen Sie Hilfe?",account:"Konto"}}[lang];
     const chatDrafts=useRef(new Map<string,ChatDraft>());
     useEffect(() => {
         const protect = (event: BeforeUnloadEvent) => {
             if (
                 !profileDirty &&
                 !Object.keys(taskDraft).length &&
-                ![...chatDrafts.current.values()].some(d => d.body || d.uploads.length || d.pendingSend) &&
+                ![...chatDrafts.current.values()].some(d => d.body || d.uploads.length || d.pendingSend || d.pendingQuote || d.quote) &&
                 ![...taskDrafts.current.values()].some(
                     (d) => d.message || d.bidMessage || d.comment || d.price,
                 )
@@ -203,7 +210,7 @@ export default function Marketplace() {
             : districts[route.district]?.center || defaultCenter;
     const setCenter = (point: [number, number]) => {
         locationGate.current.invalidate();
-        navigate({ lat: point[0], lng: point[1] }, true);
+        navigate({ lat: point[0], lng: point[1], areaLabel: "" }, true);
     };
     const districtIndex = route.district;
     const setDistrictIndex = (district: number) => {
@@ -253,6 +260,17 @@ export default function Marketplace() {
             });
         });
     }, [identityReady, me.user?.id, navigate, notify, t.geoDenied]);
+    useEffect(() => {
+        let stopped=false,active=false;
+        const refresh=async()=>{
+            if(active||!me.user||document.visibilityState!=="visible"||!navigator.onLine)return;
+            active=true;
+            try {const [chats,notifications]=await Promise.all([api<{threads:{unread:number}[]}>("/chats"),api<{unread:number}>("/notifications")]);if(!stopped)setUnread(Math.max(chats.threads.reduce((sum,thread)=>sum+thread.unread,0),notifications.unread));}catch{}finally{active=false;}
+        };
+        setUnread(0);void refresh();const timer=setInterval(()=>void refresh(),30000);
+        document.addEventListener("visibilitychange",refresh);window.addEventListener("online",refresh);window.addEventListener("blizko:notifications-read",refresh);
+        return()=>{stopped=true;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("online",refresh);window.removeEventListener("blizko:notifications-read",refresh);};
+    },[me.user?.id,tab]);
     const refreshMe = useCallback(async () => {
         const current = identityGate.current.begin();
         try {
@@ -271,7 +289,7 @@ export default function Marketplace() {
             const params = new URLSearchParams({
                 lat: String(center[0]),
                 lng: String(center[1]),
-                radiusKm: "30",
+                radiusKm: String(route.radiusKm),
                 sort,
             });
             if (search.trim()) params.set("q", search.trim());
@@ -291,6 +309,7 @@ export default function Marketplace() {
     }, [
         center[0],
         center[1],
+        route.radiusKm,
         category,
         onlyAvailable,
         onlyVerified,
@@ -302,6 +321,7 @@ export default function Marketplace() {
         void loadProfiles();
     }, [loadProfiles]);
     useEffect(() => {
+        pendingTask.current=null;setTaskLocked(false);
         setJoinedVisit(null);setPendingVisitId(null);setInboxChat(null);setInvitedProId(null);chatDrafts.current.clear();
         setOwnProfile(null);
         taskDrafts.current.clear();
@@ -381,7 +401,7 @@ export default function Marketplace() {
                     (category === "all" || p.category === category) &&
                     (!onlyAvailable || p.available) &&
                     (!onlyVerified || (!p.demonstration && p.completedCount > 0)) &&
-                    (p.distanceKm || 0) <= 30 &&
+                    (p.distanceKm || 0) <= route.radiusKm &&
                     (!q ||
                         serviceMatches(p.category, q) ||
                         (Boolean(me.user) &&
@@ -583,6 +603,7 @@ export default function Marketplace() {
     }, [identityReady, me.user?.id, modal]);
     function selectProfile(id: string) {
         setSelected(id);
+        if (!me.user && !exampleMode) { requireAuth("profile"); try { sessionStorage.setItem("blizko:selected-pro",id); } catch {} return; }
         navigate({ dialog: "profile", pro: id, task: null });
     }
     async function submit(
@@ -604,7 +625,7 @@ export default function Marketplace() {
                         d.en === values.area ||
                         d.de === values.area,
                 )?.center || center;
-            const body =
+            let body =
                 path === "/profile"
                     ? {
                           name: values.name,
@@ -617,19 +638,25 @@ export default function Marketplace() {
                               profileCoords,
                               center,
                           ),
+                          lat:Number(values.pointLat),
+                          lng:Number(values.pointLng),
                           available: values.available === "on",
+                          serviceRadiusKm: Number(values.serviceRadiusKm || userProfile?.serviceRadiusKm || 30),
                       }
                     : {
                           title: values.title,
                           description: values.description,
+                          preferredTime: values.preferredTime,
                           category: values.category,
                           budget: values.budget ? Number(values.budget) : null,
                           area: values.area,
-                          lat: selectedArea[0],
-                          lng: selectedArea[1],
+                          lat: Number(values.pointLat ?? selectedArea[0]),
+                          lng: Number(values.pointLng ?? selectedArea[1]),
                           invitedProId,
                           visitId: pendingVisitId,
                       };
+            if(path === "/tasks" && taskLocked && pendingTask.current) body=JSON.parse(pendingTask.current.fingerprint);
+            if(path === "/tasks") { const fingerprint=JSON.stringify(body); if(pendingTask.current?.fingerprint!==fingerprint) pendingTask.current={fingerprint,clientId:crypto.randomUUID()}; Object.assign(body,{clientId:pendingTask.current.clientId}); }
             const result = await api<{ task?: { id: string; }; }>(path, {
                 method,
                 body: JSON.stringify(body),
@@ -664,6 +691,7 @@ export default function Marketplace() {
                     );
             }
             if (path === "/tasks") {
+                pendingTask.current=null;setTaskLocked(false);
                 setTaskDraft({});
                 setInvitedProId(null);
                 navigate(
@@ -674,6 +702,7 @@ export default function Marketplace() {
                 setTaskRefresh((n) => n + 1);
             }
         } catch (e) {
+            if(path === "/tasks") {const uncertain=isUncertain(e);setTaskLocked(uncertain);if(!uncertain)pendingTask.current=null;}
             setFormError(errorText((e as Error).message, t));
         } finally {
             setBusy(false);
@@ -745,10 +774,10 @@ export default function Marketplace() {
             maximumFractionDigits: 0,
         }).format(v);
     const areaName =
-        districtIndex < 0 ? t.nearMe : districts[districtIndex][lang];
+        (route.areaLabel || (districtIndex < 0 ? t.nearMe : districts[districtIndex][lang])).slice(0,120);
     const cityName =
         districtIndex < 0
-            ? t.nearMe
+            ? route.areaLabel || t.nearMe
             : lang === "ru"
               ? "Москва"
               : lang === "de"
@@ -789,6 +818,7 @@ export default function Marketplace() {
                     >
                         {t.tasks}
                     </button>
+                    <button className={tab === "chats" ? "active" : ""} onClick={()=>setTab("chats")}>{words.messages}{unread>0 ? ` (${unread})` : ""}</button>
                     <button onClick={() => setModal("how")}>
                         {t.how}
                         <Icon name="arrow" size={14} />
@@ -1048,6 +1078,7 @@ export default function Marketplace() {
                             </div>
                         )}
 
+                        {examplesLoaded && !loadError && !profiles.length && <aside className="empty-real-results"><strong>{words.empty}</strong><button className="text-button" onClick={()=>requireAuth("create",undefined,null)}>{t.create}<Icon name="arrow" size={16}/></button></aside>}
                         {exampleMode && (
                             <aside className="example-catalog-notice" aria-label={examples.title}>
                                 <div><span className="example-badge">{examples.badge}</span><p>{examples.notice}</p></div>
@@ -1124,7 +1155,7 @@ export default function Marketplace() {
                                                     >
                                                         <Avatar profile={p} />
                                                         <span
-                                                            className={`availability-dot ${p.available ? "online" : ""}`}
+                                                            className={`availability-dot ${p.available ? "available" : ""}`}
                                                         />
                                                     </button>
                                                     <div className="pro-identity">
@@ -1252,7 +1283,7 @@ export default function Marketplace() {
                                                 <Icon name="map" size={32} />
                                             </div>
                                             <h3>{t.empty}</h3>
-                                            <p>{d.emptyHelp}</p>
+                                            <p>{d.emptyHelp.replace("30",String(route.radiusKm))}</p>
                                             <button
                                                 className="outline-button"
                                                 onClick={() => {
@@ -1293,7 +1324,7 @@ export default function Marketplace() {
                                         role="status"
                                     >
                                         <strong>{t.empty}</strong>
-                                        <p>{d.emptyHelp}</p>
+                                        <p>{d.emptyHelp.replace("30",String(route.radiusKm))}</p>
                                         {search ||
                                         category !== "all" ||
                                         onlyAvailable ||
@@ -1328,6 +1359,7 @@ export default function Marketplace() {
                                     selected={selected}
                                     center={center}
                                     onSelect={selectProfile}
+                                    onMove={setMapPoint}
                                     t={t}
                                     exampleMode={exampleMode}
                                     lang={lang}
@@ -1339,6 +1371,7 @@ export default function Marketplace() {
                                     }
 
                                 />
+                                {mapPoint && <button className="search-here-button" onClick={()=>{navigate({lat:mapPoint.lat,lng:mapPoint.lng,district:-1,areaLabel:""},true);setMapPoint(null);}}>{words.here} · {route.radiusKm} km</button>}
                                 <button
                                     className="locate-button"
                                     onClick={() => locate()}
@@ -1353,10 +1386,14 @@ export default function Marketplace() {
                 ) : (
                     <>
                         {tab === "mine" && me.user?.role === "pro" && userProfile && <NeighborhoodInsights profile={userProfile} lang={lang} t={t} onJobs={openNearbyJobs} />}
+                    {tab==='mine' && me.user && <section className="account-summary"><div><strong>{me.user.name}</strong><p>{me.user.role==='pro'?(lang==='ru'?'Мастер':lang==='de'?'Fachkraft':'Professional'):(lang==='ru'?'Заказчик':lang==='de'?'Auftraggeber':'Customer')}</p></div><button type="button" className="outline-button" onClick={()=>requireAuth('pro')}>{me.user.role==='pro'?(lang==='ru'?'Редактировать профиль':lang==='de'?'Profil bearbeiten':'Edit profile'):t.become}</button><button type="button" className="text-button" onClick={async()=>{try{await unsubscribeNotifications();await post('/auth/logout');await refreshMe();if(chatgptAvailable)window.location.href='/signout-with-chatgpt?return_to=/';}catch(error){notify(errorText((error as Error).message,t));}}}>{t.logout}</button></section>}
                     {tab === "mine" && <MobileInstall lang={lang} />}
                     {tab==='tasks' && <VisitsBoard lang={lang} user={me.user} profile={userProfile} center={{lat:center[0],lng:center[1]}} category={category} initialVisitId={typeof window==='undefined'?undefined:new URLSearchParams(window.location.search).get('visit')||undefined} onAuth={()=>requireAuth('login')} onProfileSetup={()=>requireAuth('pro')} onJoin={joinVisit} />}
-                    {tab==='mine' && me.user && <ChatInbox lang={lang} user={me.user} onOpen={(taskId,proId)=>{setInboxChat({taskId,proId});navigate({task:taskId,dialog:null,pro:null});}} />}
-                    <TaskBoard chatDrafts={chatDrafts.current} initialChatProId={inboxChat?.taskId===route.task?inboxChat.proId:null}
+                    {tab==='chats' && me.user && <ChatInbox lang={lang} user={me.user} onOpen={(taskId,proId)=>{setInboxChat({taskId,proId});navigate({tab:"mine",task:taskId,dialog:null,pro:null});}} />}
+                    {tab==='chats' && me.user && <NotificationFeed user={me.user} lang={lang} onOpenTask={task=>navigate({tab:'mine',task,dialog:null,pro:null})}/>}
+                    {tab === "chats" && !me.user && <button className="primary-button" onClick={()=>requireAuth("login")}>{t.login}</button>}
+                    {tab === "mine" && me.user && <><NotificationSettings lang={lang} user={me.user}/><button className="outline-button" onClick={()=>requireAuth("pro")}>{me.user.role === "pro" ? mobileWords.profile : t.become}</button></>}
+                    {tab !== "chats" && <TaskBoard serviceRadiusKm={userProfile?.serviceRadiusKm||30} chatDrafts={chatDrafts.current} initialChatProId={inboxChat?.taskId===route.task?inboxChat.proId:null}
                         t={t}
                         lang={lang}
                         user={me.user}
@@ -1386,7 +1423,7 @@ export default function Marketplace() {
                             setReturnTask(route.task);
                         }}
                         onShare={(id) => void shareLink("task", id)}
-                    />
+                    />}
                     </>
                 )}
             </main>
@@ -1406,7 +1443,8 @@ export default function Marketplace() {
                     <button
                         onClick={async () => {
                             try {
-                                await post("/auth/logout");
+                                await unsubscribeNotifications();
+            await post("/auth/logout");
                                 await refreshMe();
                                 if (chatgptAvailable)
                                     window.location.href =
@@ -1445,15 +1483,10 @@ export default function Marketplace() {
                     aria-current={tab === "mine" ? "page" : undefined}
                     onClick={() => setTab("mine")}
                 >
-                    <Icon name="message" size={20} />
+                    <Icon name="user" size={20} />
                     <span>{t.myTasks}</span>
                 </button>
-                <button onClick={() => requireAuth("pro")}>
-                    <Icon name="user" size={20} />
-                    <span>
-                        {me.user?.role === "pro" ? mobileWords.profile : t.become}
-                    </span>
-                </button>
+                <button className={tab === "chats" ? "active" : ""} aria-current={tab === "chats" ? "page" : undefined} onClick={()=>setTab("chats")}><Icon name="message" size={20}/><span>{words.messages}{unread>0 ? ` (${unread})` : ""}</span></button>
             </nav>
             {toast && (
                 <div className="toast" role="status">
@@ -1492,7 +1525,7 @@ export default function Marketplace() {
                     closeLabel={t.close}
                     onClose={close}
                     backLabel={u.back}
-                    hasUnsavedChanges={modal === "pro" && profileDirty}
+                    hasUnsavedChanges={(modal === "pro" && profileDirty) || (modal === "create" && Object.keys(taskDraft).length>0)}
                     discardText={{
                         title: u.discard,
                         note: u.discardNote,
@@ -1653,6 +1686,7 @@ export default function Marketplace() {
                                 }
                                 onSubmit={(e) => void submit(e, "/tasks")}
                             >
+                                <fieldset disabled={taskLocked} className="draft-fields">
                                 <label>
                                     {t.taskTitle}
                                     <input
@@ -1696,6 +1730,8 @@ export default function Marketplace() {
                                         defaultValue={taskDraft.description}
                                     />
                                 </label>
+                                <label>{words.time}<input name="preferredTime" maxLength={120} defaultValue={taskDraft.preferredTime} /></label>
+                                <p className="muted">{words.point}</p><PointFields lang={lang} point={[Number(taskDraft.pointLat ?? center[0]),Number(taskDraft.pointLng ?? center[1])]} onCity={location=>setTaskDraft(previous=>({...previous,area:location.label.slice(0,120),pointLat:String(location.lat),pointLng:String(location.lng)}))} />
                                 <div className="form-row">
                                     <label>
                                         {t.area}
@@ -1740,6 +1776,7 @@ export default function Marketplace() {
                                         {formError}
                                     </p>
                                 )}
+                                </fieldset>
                                 <button
                                     className="primary-button full"
                                     disabled={busy}
@@ -1814,6 +1851,7 @@ export default function Marketplace() {
                                         }
                                     />
                                 </label>
+                                <p className="muted">{words.point}</p><PointFields key={profileCoords?.join(",")} lang={lang} point={profileCoords || (userProfile ? [userProfile.lat,userProfile.lng] : center)} onCity={location=>{setProfileCoords([location.lat,location.lng]);setProfileDraft(previous=>({...previous,area:location.label.slice(0,120),pointLat:String(location.lat),pointLng:String(location.lng)}));setProfileDirty(true);}} />
                                 <div className="form-row">
                                     <label>
                                         {t.area}
@@ -1851,6 +1889,8 @@ export default function Marketplace() {
                                         />
                                     </label>
                                 </div>
+                                <label>{lang==='ru'?'Радиус работы, км':lang==='de'?'Arbeitsradius, km':'Service radius, km'}<input name="serviceRadiusKm" type="number" min={1} max={100} step={1} defaultValue={userProfile?.serviceRadiusKm||30} inputMode="numeric"/></label>
+                                <p className="small muted">{lang==='ru'?'Статус «Принимает заказы» действует 7 дней после сохранения анкеты. Подтвердите его снова, когда будете готовы к новым задачам.':lang==='de'?'Der Status „Verfügbar“ gilt 7 Tage nach dem Speichern. Bestätigen Sie ihn erneut, wenn Sie neue Aufträge annehmen.':'Accepting tasks stays active for 7 days after saving. Confirm it again when you are ready for new work.'}</p>
                                 <label className="check-label">
                                     <input
                                         type="checkbox"
@@ -1899,6 +1939,8 @@ export default function Marketplace() {
                         <>
                             <h2>{t.changeArea}</h2>
                             <p className="muted">{cityName}</p>
+                            <CitySearch lang={lang} onSelect={location=>{locationGate.current.invalidate();navigate({lat:location.lat,lng:location.lng,areaLabel:location.label,district:-1,dialog:null},true);}}/>
+                            <form className="form-grid" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);navigate({lat:Number(f.get("lat")),lng:Number(f.get("lng")),radiusKm:Number(f.get("radiusKm")),district:-1,dialog:null},true);}}><p>{words.point}</p><div className="form-row"><label>{lang==="ru"?"Широта":lang==="de"?"Breitengrad":"Latitude"}<input name="lat" type="number" step="0.01" min="-90" max="90" required defaultValue={center[0]}/></label><label>{lang==="ru"?"Долгота":lang==="de"?"Längengrad":"Longitude"}<input name="lng" type="number" step="0.01" min="-180" max="180" required defaultValue={center[1]}/></label></div><label>{t.nearby} · km<input name="radiusKm" type="number" min="1" max="100" required defaultValue={route.radiusKm}/></label><button className="primary-button">{words.here}</button></form>
                             <div className="area-options">
                                 {districts.map((d, i) => (
                                     <button
@@ -2341,20 +2383,10 @@ function AreaSelect({
     lang: Lang;
     onSelect: (value: string) => void;
 }) {
-    const names = districts.map((d) => d[lang]);
-    return (
-        <select
-            name="area"
-            defaultValue={value}
-            required
-            onChange={(event) => onSelect(event.target.value)}
-        >
-            {!names.includes(value) && <option value={value}>{value}</option>}
-            {names.map((name) => (
-                <option key={name} value={name}>
-                    {name}
-                </option>
-            ))}
-        </select>
-    );
+    return <input name="area" value={value} required maxLength={120} onChange={event=>onSelect(event.target.value)} />;
+}
+
+function PointFields({lang,point,onCity}:{lang:Lang;point:[number,number];onCity?:(location:{label:string;lat:number;lng:number})=>void}) {
+    const [selected,setSelected]=useState(point);
+    return <div><CitySearch lang={lang} onSelect={location=>{setSelected([location.lat,location.lng]);onCity?.(location);}}/><details className="location-details"><summary>{lang==='ru'?'Уточнить координаты вручную':lang==='de'?'Koordinaten manuell anpassen':'Adjust coordinates manually'}</summary><div key={selected.join(',')} className="form-row"><label>{lang==='ru'?'Широта':lang==='de'?'Breitengrad':'Latitude'}<input name="pointLat" type="number" step="0.01" min="-90" max="90" required defaultValue={selected[0]}/></label><label>{lang==='ru'?'Долгота':lang==='de'?'Längengrad':'Longitude'}<input name="pointLng" type="number" step="0.01" min="-180" max="180" required defaultValue={selected[1]}/></label></div></details></div>;
 }

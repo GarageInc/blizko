@@ -11,6 +11,7 @@ import type { AuthProvider, Task } from "../lib/server/contracts";
 import Icon from "./Icon";
 import Modal from "./Modal";
 import AdminDirectory from "./AdminDirectory";
+import PilotMetrics from "./PilotMetrics";
 import { createRequestGate } from "../lib/client/request-gate";
 const words = {
     ru: {
@@ -210,6 +211,7 @@ export default function AdminConsole() {
                 </div>
             ) : (
                 <>
+                <PilotMetrics lang={lang}/>
                 <nav className="segmented-control admin-section-tabs" aria-label={w.title}>
                     <button className={section === "users" ? "active" : ""} aria-pressed={section === "users"} onClick={() => setSection("users")}>{w.users}</button>
                     <button className={section === "cases" ? "active" : ""} aria-pressed={section === "cases"} onClick={() => setSection("cases")}>{w.cases}</button>

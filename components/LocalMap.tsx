@@ -19,6 +19,7 @@ interface Props {
     selected: string | null;
     center: [number, number];
     onSelect: (id: string) => void;
+    onMove?: (point: {lat:number;lng:number;radiusKm?:number}) => void;
     t: Text;
     lang: Lang;
     works?: WorkPoint[];
@@ -29,6 +30,7 @@ export default function LocalMap({
     selected,
     center,
     onSelect,
+    onMove,
     t,
     lang,
     works = [],
@@ -41,6 +43,8 @@ export default function LocalMap({
     const [ready, setReady] = useState(false);
     const [failed, setFailed] = useState(false);
     const hasProfiles = profiles.length > 0;
+    const moveRef = useRef(onMove);
+    moveRef.current = onMove;
     const selectRef = useRef(onSelect);
     selectRef.current = onSelect;
     useEffect(() => {
@@ -54,6 +58,7 @@ export default function LocalMap({
                     attributionControl: true,
                 }).setView(center, 14);
                 map.current = instance;
+                instance.on("dragend", () => { const point=instance.getCenter(); moveRef.current?.({lat:Math.round(point.lat*100)/100,lng:Math.round(point.lng*100)/100}); });
                 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
                     maxZoom: 18,
                     attribution:
@@ -103,15 +108,6 @@ export default function LocalMap({
         import("leaflet").then((L) => {
             if (stopped || !markers.current) return;
             markers.current.clearLayers();
-            L.circle(center, {
-                radius: 900,
-                color: "#9c956e",
-                weight: 1,
-                dashArray: "5 8",
-                fillColor: "#ffdc35",
-                fillOpacity: 0.07,
-                interactive: false,
-            }).addTo(markers.current);
             L.circleMarker(center, {
                 radius: 6,
                 color: "#fff",

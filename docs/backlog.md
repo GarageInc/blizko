@@ -11,10 +11,10 @@
 ## Product follow-ups
 
 - Connect a payment processor and verified idempotent webhook only for promotion and extra daily replies. There is no fake purchase or client-side grant. Keep organic distance/review ranking independent of promotion.
-- Public portfolio uploads, push notifications, editing and reopening tasks, explicit service radius and geocoded address search. Pilot currently uses approximate selected area and an optional budget.
-- Push or agreed opt-in delivery for direct invitations. Private task invitations and their participant-only feed are implemented; currently updates refresh only on an active screen.
+- Public portfolio uploads, editing tasks and full address selection. Explicit service radius, preferred time, city search and pre-bid task photos are implemented; exact private addresses stay in participant conversations.
+- Verify opt-in Web Push delivery on actual iOS/Android devices. Browser subscription and encrypted delivery/outbox are implemented; OS permissions and background behavior still require device QA.
 - Pagination, viewport queries/clustering and richer geographical matching once the bounded pilot exceeds the current response limits (200 professionals / 100 tasks / 100 reviews; chat history pages 100 messages). Current finder filters by spherical radius and sorts before the server limit; it still needs pagination and map viewport clustering at scale. No routing or live tracking.
-- Favorites/repeat orders, structured preparation checklists and lifecycle notifications. Private chat photos/receipts and accepted itemized quotes are implemented.
+- Favorites/repeat orders and structured preparation checklists. Private chat photos/receipts, accepted itemized quotes and lifecycle notification events are implemented.
 - Bid editing and optional withdrawal without quota refunds. Current resubmission is idempotent and returns the existing offer.
 - Measure suitable-response rate, time to agreement, confirmed completion rate, repeat users, and actual travel/acquisition savings. Do not infer savings from registrations alone.
 
