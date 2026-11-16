@@ -1,8 +1,9 @@
 import type { Metadata, Viewport } from "next";
+import {env} from "cloudflare:workers";
 import "./globals.css";
 import PwaSetup from "../components/PwaSetup";
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
     metadataBase: new URL("https://blizko-garageinc.givinghotel8.chatgpt.site"),
     title: "Близко — поиск мастеров и задания на ремонт",
     alternates: { canonical: "/" },
@@ -14,6 +15,9 @@ export const metadata: Metadata = {
     manifest: "/manifest.webmanifest",
     appleWebApp: { capable: true, statusBarStyle: "default", title: "Близко" },
 };
+export function generateMetadata():Metadata {
+    return {...baseMetadata,verification:{...(env.GOOGLE_SITE_VERIFICATION?{google:env.GOOGLE_SITE_VERIFICATION}:{}),...(env.YANDEX_SITE_VERIFICATION?{yandex:env.YANDEX_SITE_VERIFICATION}:{})}};
+}
 export const viewport: Viewport = {
     width: "device-width",
     initialScale: 1,
