@@ -163,7 +163,7 @@ export default function Marketplace() {
     const [unread,setUnread]=useState(0);
     const [taskLocked,setTaskLocked]=useState(false);
     const pendingTask=useRef<{fingerprint:string;clientId:string}|null>(null);
-    const words = {ru:{messages:"Сообщения",empty:"Реальных мастеров по этому запросу пока нет",here:"Искать здесь",point:"Укажите точку на карте или координаты",time:"Когда нужна помощь?",account:"Аккаунт"},en:{messages:"Messages",empty:"No real professionals match this search yet",here:"Search here",point:"Choose a map point or enter coordinates",time:"When do you need help?",account:"Account"},de:{messages:"Nachrichten",empty:"Noch keine echten Fachkräfte für diese Suche",here:"Hier suchen",point:"Kartenpunkt wählen oder Koordinaten eingeben",time:"Wann benötigen Sie Hilfe?",account:"Konto"}}[lang];
+    const words = {ru:{messages:"Сообщения",empty:"Опишите задачу и удобное время",here:"Искать здесь",point:"Укажите точку на карте или координаты",time:"Когда нужна помощь?",account:"Аккаунт"},en:{messages:"Messages",empty:"Describe your task and preferred time",here:"Search here",point:"Choose a map point or enter coordinates",time:"When do you need help?",account:"Account"},de:{messages:"Nachrichten",empty:"Aufgabe und Wunschtermin beschreiben",here:"Hier suchen",point:"Kartenpunkt wählen oder Koordinaten eingeben",time:"Wann benötigen Sie Hilfe?",account:"Konto"}}[lang];
     const chatDrafts=useRef(new Map<string,ChatDraft>());
     const photoDrafts=useRef<PhotoDraftStore>({generation:0,entries:new Map()});
     useEffect(() => {

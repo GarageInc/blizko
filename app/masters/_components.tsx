@@ -12,7 +12,7 @@ export function pageNumber(value: string | string[] | undefined) {
 }
 export function pagePath(path: string, page: number) { return page === 1 ? path : `${path}?page=${page}`; }
 export function CatalogShell({ children }: { children: ReactNode }) {
-    return <main className="public-catalog"><nav className="catalog-navigation" aria-label="Основная навигация"><a className="catalog-brand" href="/">Близко<span>.</span></a><a href="/masters">Каталог мастеров</a><a href="/">Поиск на карте →</a></nav>{children}<div className="catalog-footer"><a href="/?dialog=create">Описать задачу →</a><span>Точную стоимость и время согласуйте с исполнителем.</span></div></main>;
+    return <main className="public-catalog"><nav className="catalog-navigation" aria-label="Основная навигация"><a className="catalog-brand" href="/">Близко<span>.</span></a><a href="/masters">Каталог мастеров</a><a className="catalog-map-link" href="/">Карта и поиск →</a></nav><form action="/" method="get" className="catalog-search" role="search"><label htmlFor="catalog-service-search">Найти мастера<input id="catalog-service-search" name="q" type="search" maxLength={100} placeholder="Что нужно сделать? Например, заменить кран"/></label><button type="submit" className="primary-button">Найти на карте</button></form>{children}<div className="catalog-footer"><a href="/?dialog=create">Описать задачу →</a><span>Точную стоимость и время согласуйте с исполнителем.</span></div></main>;
 }
 export function ProfileList({ profiles }: { profiles: PublicProfessional[] }) {
     return <ul className="catalog-list">{profiles.map(profile => <li key={profile.id}><article className="catalog-card">
