@@ -3,7 +3,7 @@ import test from 'node:test';
 import {fixture} from './server-fixture.ts';
 import {getPublicProfile,listPublicCities,listPublicProfiles,publicCollectionPath} from '../lib/server/public-catalog.ts';
 import {handlePublicDiscovery,yandexFeed,xmlEscape} from '../lib/server/public-discovery.ts';
-const publication={published:true,name:'Public & <Professional>',bio:'Only this description is public, never the private biography.',city:'Москва',yearsExperience:5,photoUrl:'https://example.test/public-photo.png'};
+const publication={processingConsent:true,processingVersion:'test-v1',publicationConsent:true,publicationVersion:'test-v1',published:true,name:'Public & <Professional>',bio:'Only this description is public, never the private biography.',city:'Москва',yearsExperience:5,photoUrl:'https://example.test/public-photo.png'};
 const request=(path:string)=>new Request(`https://example.test${path}`);
 test('publication is explicit, owner scoped and live across edits, withdrawal and moderation',async()=>{
  const f=fixture();try{

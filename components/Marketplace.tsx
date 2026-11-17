@@ -1289,11 +1289,7 @@ export default function Marketplace() {
                                                         </strong>
                                                     </span>
                                                 </div>
-                                                {p.promoted && (
-                                                    <span className="promoted-label">
-                                                        {t.promotion}
-                                                    </span>
-                                                )}
+
                                             </article>
                                         ))
                                     ) : (
@@ -1452,6 +1448,9 @@ export default function Marketplace() {
                     <span>.</span>
                 </a>
                 <p>{t.footer}</p>
+                <a href="/legal/privacy">{lang==='ru'?'Политика данных':lang==='de'?'Datenschutz':'Privacy'}</a>
+                <a href="/account/privacy">{lang==='ru'?'Мои данные':lang==='de'?'Meine Daten':'My data'}</a>
+                <a href="/subscription">{lang==='ru'?'Письма для мастеров':lang==='de'?'E-Mails für Profis':'Emails for professionals'}</a>
                 <a href="/masters">{lang==='ru'?'Каталог мастеров':lang==='de'?'Fachkräfte':'Professional directory'}</a>
                 <a href="/services/plumbing">{t.plumbing}</a>
                 <a href="/services/electrical">{t.electrical}</a>

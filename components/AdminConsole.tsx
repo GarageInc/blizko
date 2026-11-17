@@ -11,6 +11,7 @@ import type { AuthProvider, Task } from "../lib/server/contracts";
 import Icon from "./Icon";
 import Modal from "./Modal";
 import AdminDirectory from "./AdminDirectory";
+import ComplianceAdmin from "./ComplianceAdmin";
 import PilotMetrics from "./PilotMetrics";
 import { createRequestGate } from "../lib/client/request-gate";
 const words = {
@@ -112,7 +113,7 @@ export default function AdminConsole() {
     const [disputes, setDisputes] = useState<Dispute[]>([]);
     const [action, setAction] = useState<Action | null>(null);
     const [busy, setBusy] = useState(false);
-    const [section, setSection] = useState<"users" | "cases">("users");
+    const [section, setSection] = useState<"users" | "cases" | "compliance">("users");
     const [googleAvailable, setGoogleAvailable] = useState(false);
     const [authError, setAuthError] = useState("");
     const requests = useRef(createRequestGate());
@@ -215,9 +216,10 @@ export default function AdminConsole() {
                 <nav className="segmented-control admin-section-tabs" aria-label={w.title}>
                     <button className={section === "users" ? "active" : ""} aria-pressed={section === "users"} onClick={() => setSection("users")}>{w.users}</button>
                     <button className={section === "cases" ? "active" : ""} aria-pressed={section === "cases"} onClick={() => setSection("cases")}>{w.cases}</button>
+                    <button className={section === "compliance" ? "active" : ""} onClick={()=>setSection("compliance")}>Privacy / Email</button>
                     <button onClick={() => { accessLost(); void api("/auth/logout", { method: "POST", body: "{}" }).catch((error: Error) => setError(errorText(error.message, t))); }}>{t.logout}</button>
                 </nav>
-                {section === "users" ? <AdminDirectory lang={lang} t={t} onAccessLost={accessLost} /> :
+                {section === "compliance" ? <ComplianceAdmin/> : section === "users" ? <AdminDirectory lang={lang} t={t} onAccessLost={accessLost} /> :
                 <div className="admin-columns">
                     <section>
                         <h2>

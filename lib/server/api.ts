@@ -1,3 +1,7 @@
+import {handleEmailSubscriptions} from "./email-subscriptions.ts";
+import {handleLegalApi} from "./legal-api.ts";
+import {handleProfileImports} from "./profile-imports.ts";
+import {legalReadiness} from "./legal.ts";
 import {handlePublication} from "./publication.ts";
 import { browserDevice, deviceCookie } from "./device.ts";
 import { handleDrafts } from "./drafts.ts";
@@ -55,8 +59,13 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     const url = new URL(request.url); const path = url.pathname.replace(/^\/api\/?/, "").replace(/\/$/, ""); const method = request.method;
     if (!["GET", "POST", "PATCH", "DELETE"].includes(method)) throw new ApiError("METHOD_NOT_ALLOWED", 405);
     if (method !== "GET") assertSameOrigin(request);
-    if (path === "auth/providers" && method === "GET") return json({ providers: providers(env, request, development), demoAvailable: isLocalDevelopment(request, development), chatgptAvailable: env.SITES_AUTH_ENABLED === "true" || isLocalDevelopment(request, development) });
+    if (path === "auth/providers" && method === "GET") return json({ providers: providers(env, request, development), demoAvailable: isLocalDevelopment(request, development), chatgptAvailable: env.RUNTIME_KIND!=="node"&&((legalReadiness(env).ready&&env.SITES_AUTH_ENABLED === "true") || isLocalDevelopment(request, development)) });
     if(path === "locations") return handleLocations(request);
+    if(path==='legal/config')return (await handleLegalApi(request,env,null,path))!;
+    const local=isLocalDevelopment(request,development);
+    const withdrawalBody=path==='profile/publication'&&method==='PATCH'?await readBody(request.clone() as Request).catch(()=>null):null;
+    const withdrawal=withdrawalBody?.published===false&&Object.keys(withdrawalBody).length===1;
+    if(method!=='GET'&&method!=='DELETE'&&!local&&!legalReadiness(env).ready&&!withdrawal&&path!=='auth/logout'&&path!=='email/unsubscribe')throw new ApiError('LEGAL_SETUP_REQUIRED',503);
     const db = database(env);
     if (path === "auth/demo" && method === "POST") {
         if (!isLocalDevelopment(request, development)) throw new ApiError("NOT_FOUND", 404);
@@ -79,6 +88,9 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         const response=json({ok:true});response.headers.append('Set-Cookie',cookie(request,'blizko_session','',0));response.headers.append('Set-Cookie',cookie(request,deviceCookie,'',0));return response;
     }
     const user = await currentUser(request, env, development);
+    const emailResponse=await handleEmailSubscriptions(request,env,user,path);if(emailResponse)return emailResponse;
+    const legalResponse=await handleLegalApi(request,env,user,path);if(legalResponse)return legalResponse;
+    const importResponse=await handleProfileImports(request,env,user,path);if(importResponse)return importResponse;
     const publicationResponse=await handlePublication(request,env,user,path);if(publicationResponse)return publicationResponse;
     const notificationResponse = await handleNotifications(request,env,user,path); if(notificationResponse) return notificationResponse;
     const photoResponse = await handleTaskPhotos(request,env,user,path); if(photoResponse) return photoResponse;
