@@ -76,3 +76,13 @@ test('campaign preparation is admin-only, counts current confirmed consent and n
 test('outbox encryption authenticates ciphertext and wrong keys fail without exposing contents',async()=>{const f=fixture();try{ready(f.env);const plaintext='Private confirmation token '+randomToken();const encrypted=await encryptEmailBody(f.env,plaintext);assert.equal(await decryptEmailBody(f.env,encrypted),plaintext);assert.notEqual(await encryptEmailBody(f.env,plaintext),encrypted);
     await assert.rejects(decryptEmailBody(f.env,encrypted.slice(0,-4)+'AAAA'),code('EMAIL_OUTBOX_UNAVAILABLE'));f.env.EMAIL_OUTBOX_KEY=randomToken();await assert.rejects(decryptEmailBody(f.env,encrypted),code('EMAIL_OUTBOX_UNAVAILABLE'));
 }finally{f.sqlite.close();}});
+
+test('maintenance erases stale never-confirmed requests but preserves prior consent and suppression evidence during re-opt-in',async()=>{
+ const f=fixture();try{const {runMaintenance}=await import('../lib/server/maintenance.ts');const old='2000-01-01T00:00:00.000Z';
+ for(const id of ['never-confirmed','previously-unsubscribed'])f.sqlite.prepare("INSERT INTO email_subscriptions(id,email,status,unsubscribe_hash,requested_at,policy_version,consent_text,advertising_consent,processing_consent) VALUES(?,?,'pending',?,?,'test-v1','{}',1,1)").run(id,`${id}@example.test`,id,old);
+ f.sqlite.prepare("INSERT INTO email_consent_events(id,subscription_id,kind,policy_version,consent_text,created_at) VALUES('retained-proof','previously-unsubscribed','withdrawn','test-v1','{}',?)").run(old);
+ await runMaintenance(f.env);
+ assert.equal(f.sqlite.prepare("SELECT id FROM email_subscriptions WHERE id='never-confirmed'").get(),undefined);
+ assert.ok(f.sqlite.prepare("SELECT id FROM email_subscriptions WHERE id='previously-unsubscribed'").get());assert.ok(f.sqlite.prepare("SELECT id FROM email_consent_events WHERE id='retained-proof'").get());
+ }finally{f.sqlite.close();}
+});
