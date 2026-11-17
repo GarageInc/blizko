@@ -11,6 +11,7 @@ import { taskGuidance } from "../lib/client/task-guidance";
 import { createRequestGate } from "../lib/client/request-gate";
 import Modal from "./Modal";
 import ChatPanel from "./ChatPanel";
+import IntentEditor from "./IntentEditor";
 import TaskPhotos, {type PhotoDraftStore} from "./TaskPhotos";
 import type { ChatDraft } from "../lib/client/chat-text";
 import {
@@ -74,6 +75,7 @@ export default function TaskBoard({
     onShare: (id: string) => void;
     drafts: TaskDrafts;
 }) {
+    const [intentDirty,setIntentDirty]=useState(false);
     const [,setChatDraftRevision]=useState(0);
     const onChatDraftChange=useCallback(()=>setChatDraftRevision(value=>value+1),[]);
     const [replacementReason,setReplacementReason]=useState("");
@@ -497,7 +499,7 @@ export default function TaskBoard({
                         setSelectedId(null);
                     }}
                     backLabel={u.back}
-                    hasUnsavedChanges={Boolean(
+                    hasUnsavedChanges={Boolean(intentDirty ||
                         Boolean(user&&selectedId&&photoDrafts.entries.get(`${user.id}:${selectedId}`)?.length) ||
                         [...chatDrafts.entries()].some(([key,draft])=>key.includes(JSON.stringify(selectedId)) && Boolean(draft.quote || draft.pendingQuote || draft.body || draft.uploads.length || draft.pendingSend)) ||
                         message.trim() ||
@@ -583,6 +585,7 @@ export default function TaskBoard({
                                     </p>
                                 )}
                                 {user?.id===detail.task.customerId&&detail.task.proId&&['completed','cancelled'].includes(detail.task.status)&&<div className="notice"><button type="button" className="outline-button" onClick={()=>onRepeat(detail.task)}>{growthWords[lang].again}</button><p>{growthWords[lang].priceNote}</p></div>}
+                                {owner && task.status==="open" && detail.bids.length===0 && <IntentEditor onDirty={setIntentDirty} key={task.id} task={task} lang={lang} onSaved={()=>{void loadDetail(task.id);void load();}}/>}
                                 {user && <TaskPhotos store={photoDrafts} onDraftChange={onChatDraftChange} taskId={task.id} lang={lang} user={user} canUpload={owner && task.status === "open"} />}
                                 {(task as Task & {preferredTime?:string}).preferredTime && <p className="notice">{(task as Task & {preferredTime?:string}).preferredTime}</p>}
                                 {owner && ["open","assigned","completion_requested"].includes(task.status) && (
@@ -768,8 +771,10 @@ export default function TaskBoard({
                                                         </b>
                                                     </div>
                                                     <p>{b.message}</p>
+                                                    {b.withdrawnAt&&<p>{lang==='ru'?'Отклик отозван':lang==='de'?'Angebot zurückgezogen':'Bid withdrawn'}</p>}
+                                                    {user?.id===b.proId&&task.status==='open'&&!b.withdrawnAt&&<IntentEditor onDirty={setIntentDirty} task={task} bid={b} lang={lang} onSaved={()=>{void loadDetail(task.id);onQuota();}}/>}
                                                     {user && <button type="button" className="outline-button" onClick={()=>{setChatProId(b.proId);requestAnimationFrame(()=>chatAnchor.current?.scrollIntoView({block:"start"}));}}>{lang==='ru'?'Обсудить задание':lang==='de'?'Auftrag besprechen':'Discuss task'}</button>}
-                                                    {owner &&
+                                                    {owner && !b.withdrawnAt &&
                                                         task.status ===
                                                             "open" && (
                                                             <button

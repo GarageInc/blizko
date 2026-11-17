@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import Portfolio from "../../../components/Portfolio";
 import type { Metadata } from "next";
 import { env } from "cloudflare:workers";
 import { notFound } from "next/navigation";
@@ -17,4 +18,4 @@ export default async function Professional(props:Props){const p=await load(props
     <dl className="professional-facts"><div><dt>Ориентир стоимости</dt><dd>{p.priceFrom>0?`От ${p.priceFrom.toLocaleString("ru-RU")} ₽`:"По договорённости"}</dd></div>{p.yearsExperience!=null&&<div><dt>Опыт, указанный мастером</dt><dd>{p.yearsExperience} лет</dd></div>}<div><dt>Завершённых заказов в сервисе</dt><dd>{p.completedCount}</dd></div></dl>
     <section><h2>О работе мастера</h2><p className="professional-bio">{p.bio||"Мастер пока не добавил подробное описание работ."}</p><p className="catalog-note">Стоимость зависит от объёма работ, материалов и выезда. Окончательная договорённость фиксируется в смете.</p></section>
     <section><h2>Отзывы по завершённым заказам</h2>{p.reviewCount>0&&<p>Средняя оценка: {p.rating.toFixed(1)} из 5 · Всего отзывов: {p.reviewCount}</p>}{p.reviews.length?<ul className="professional-reviews">{p.reviews.map((review,index)=><li key={`${review.createdAt}:${index}`}><div><strong>Оценка {review.rating} / 5</strong><time dateTime={review.createdAt}>{new Date(review.createdAt).toLocaleDateString("ru-RU",{year:"numeric",month:"long",day:"numeric",timeZone:"UTC"})}</time></div><p>{review.comment}</p></li>)}</ul>:<p>Опубликованных отзывов пока нет.</p>}<p className="catalog-note">Отзыв может оставить заказчик после завершения назначенного задания. Имена авторов и сведения о заказах здесь не публикуются.</p></section>
-    </article></CatalogShell>;}
+    <Portfolio proId={p.id}/></article></CatalogShell>;}

@@ -34,6 +34,7 @@ import { exampleWords } from "../lib/client/example-text";
 import { discoveryWords, taskSuggestions } from "../lib/client/discovery-text";
 import { useAppRoute } from "../lib/client/use-app-route";
 import {growthWords} from "../lib/client/growth-text";
+import Portfolio from "./Portfolio";
 import PublicProfileSettings from "./PublicProfileSettings";
 import type {PhotoDraftStore} from "./TaskPhotos";
 import { notificationPath } from "../lib/client/mobile-navigation";
@@ -2240,6 +2241,7 @@ export default function Marketplace() {
                                         </li>
                                     )}
                                 </ul>
+                                <Portfolio key={selectedProfile.id} proId={selectedProfile.id} lang={lang}/>
                                 {worksCursor&&<button type="button" className="outline-button" disabled={detailMoreBusy} onClick={()=>void moreProfileDetail('works')}>{growth.more}</button>}
                                 <div className="section-inline">
                                     <h3>{t.review}</h3>
