@@ -34,3 +34,12 @@ No background tracking is needed for this product. A check-in is a single user-t
 Push clicks message an existing app window for internal navigation instead of reloading it. An editing guard offers to keep the current screen; if no app receiver acknowledges, a separate window opens and the editing window remains intact. Service-worker registration is retried explicitly and push setup times out after eight seconds. iPhone push requires a Home Screen installation; real-device permission delivery still needs manual verification.
 
 Chat text/quote drafts use private server autosave (see `docs/api.md`). Photo queues persist in app memory across task-card closure, with per-file retry/removal and stable upload IDs. Closing the browser or OS termination can discard unuploaded bytes. HEIC support depends on the browser's native decoder; unsupported devices receive JPEG export instructions. Native iOS/Android store applications remain separate future work.
+
+
+## Verified iOS simulator pass (17 November 2026)
+
+Native Simulator.app, iPhone16e / iOS26.0 / Safari, used an isolated local database and synthetic QA-only professionals. Verified: map/search/category layout, continued use after denying location, Load more40→80, guest save opening login, local Customer login returning to discovery, saving one professional and Saved filtering down to one result. No QA profiles were inserted into hosted storage. Observed issues prompted pointer-event/active-state styling and map framing that accounts for card-rail height.
+
+CUA subsequently lost the Simulator window (`noWindowsAvailable`, then `cgWindowNotFound`); browser access host was also unavailable. Final map-framing appearance, repeat-order form, deletion confirmation, landscape, keyboard, installation/push and real OAuth callbacks were not all manually verified in this pass. Physical iOS/Android remain required; this is a simulator result, not physical-device certification. SQL/API tests cover repeat-order privacy, deletion/assignment races, failed file cleanup and late upload compensation independently.
+
+For an isolated local rerun, set `BLIZKO_PREVIEW_STATE_DIR` to a new temporary directory before `npm run dev -- --port 5189`, and use the same directory with Wrangler's `--persist-to` when applying migrations. Never point QA seeding at hosted storage.

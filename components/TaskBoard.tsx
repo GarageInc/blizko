@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, useRef } from "react";
 import type { Bid, Category, Message, Review, Task, User } from "../lib/server/contracts";
 import { api } from "../lib/client/api";
 import { errorText, type Text, type Lang } from "../lib/client/i18n";
+import {growthWords} from "../lib/client/growth-text";
 import Icon from "./Icon";
 import { discoveryWords } from "../lib/client/discovery-text";
 import { uxWords } from "../lib/client/ux-text";
@@ -42,6 +43,7 @@ export default function TaskBoard({
     selectedTaskId,
     onSelectTask,
     onCreate,
+    onRepeat,
     onProfileSetup,
     onShare,
     drafts,
@@ -67,6 +69,7 @@ export default function TaskBoard({
     selectedTaskId: string | null;
     onSelectTask: (id: string | null) => void;
     onCreate: () => void;
+    onRepeat:(task:Task)=>void;
     onProfileSetup: () => void;
     onShare: (id: string) => void;
     drafts: TaskDrafts;
@@ -84,6 +87,8 @@ export default function TaskBoard({
     const nearby = !mine && canSearchNearby && onlyNearby;
     const [statusFilter, setStatusFilter] = useState("active");
     const [tasks, setTasks] = useState<Task[]>([]);
+    const [cursor,setCursor]=useState<string|null>(null),[moreBusy,setMoreBusy]=useState(false),[moreError,setMoreError]=useState(false);
+    const moreLock=useRef(false),feedQuery=useRef(""),feedGeneration=useRef(0);
     const [loading, setLoading] = useState(true);
     const [failure, setFailure] = useState("");
     const viewer = user?.id || "guest";
@@ -110,7 +115,7 @@ export default function TaskBoard({
     selectedRef.current = selectedId;
     const detailGate = useRef(createRequestGate());
     const feedGate = useRef(createRequestGate());
-    const feedKey = `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}`;
+    const feedKey = `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}:${mine?statusFilter:'open'}`;
     const feedRef = useRef(feedKey);
     feedRef.current = feedKey;
     const [, refreshDraft] = useState(0);
@@ -137,16 +142,16 @@ export default function TaskBoard({
             setLoading(false);
             return;
         }
-        const current = feedGate.current.begin();
-        const requestedKey = `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}`;
+        const current = feedGate.current.begin();feedGeneration.current++;
+        const requestedKey = `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}:${mine?statusFilter:'open'}`;
         setLoading(true);
         setFailure("");
         try {
-            const r = await api<{ tasks: Task[] }>(
-                `/tasks?${new URLSearchParams({ ...(mine ? { mine: "true" } : {}), ...(nearby ? { nearby: "true" } : {}), ...(taskCategory !== "all" ? { category: taskCategory } : {}) })}`,
-            );
+            const params=new URLSearchParams({limit:"30", ...(mine ? { mine: "true",status:statusFilter } : {}), ...(nearby ? { nearby: "true" } : {}), ...(taskCategory !== "all" ? { category: taskCategory } : {}) });
+            feedQuery.current=params.toString();setCursor(null);setMoreError(false);
+            const r=await api<{tasks:Task[];nextCursor:string|null}>(`/tasks?${params}`);
             if (current() && feedRef.current === requestedKey) {
-                setTasks(r.tasks);
+                setTasks(r.tasks);setCursor(r.nextCursor);
                 setLoadedFeedKey(requestedKey);
             }
         } catch (e) {
@@ -156,10 +161,16 @@ export default function TaskBoard({
             if (current() && feedRef.current === requestedKey)
                 setLoading(false);
         }
-    }, [mine, user, t, taskCategory, nearby]);
+    }, [mine, user, t, taskCategory, nearby,statusFilter]);
     useEffect(() => {
         void load();
     }, [load, refreshKey]);
+    async function loadMore(){
+        if(!cursor||moreLock.current)return;moreLock.current=true;setMoreBusy(true);setMoreError(false);
+        const key=feedKey,query=feedQuery.current,actor=viewer,generation=feedGeneration.current;const params=new URLSearchParams(query);params.set('cursor',cursor);
+        try{const result=await api<{tasks:Task[];nextCursor:string|null}>(`/tasks?${params}`);if(feedGeneration.current!==generation||feedRef.current!==key||viewerRef.current!==actor||feedQuery.current!==query)return;setTasks(previous=>[...new Map([...previous,...result.tasks].map(task=>[task.id,task])).values()]);setCursor(result.nextCursor);}
+        catch{if(feedRef.current===key&&viewerRef.current===actor)setMoreError(true);}finally{moreLock.current=false;setMoreBusy(false);}
+    }
     const loadDetail = useCallback(
         async (id: string) => {
             const current = detailGate.current.begin();
@@ -209,16 +220,16 @@ export default function TaskBoard({
             if (selectedId) void loadDetail(selectedId);
             else {
                 void api<{ tasks: Task[] }>(
-                    `/tasks?${new URLSearchParams({ ...(mine ? { mine: "true" } : {}), ...(nearby ? { nearby: "true" } : {}), ...(taskCategory !== "all" ? { category: taskCategory } : {}) })}`,
+                    `/tasks?${new URLSearchParams({ ...(mine ? { mine: "true",status:statusFilter } : {}), ...(nearby ? { nearby: "true" } : {}), ...(taskCategory !== "all" ? { category: taskCategory } : {}) })}`,
                 )
                     .then((r) => {
                         if (
                             feedRef.current ===
-                            `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}`
+                            `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}:${mine?statusFilter:'open'}`
                         ) {
                             setTasks(r.tasks);
                             setLoadedFeedKey(
-                                `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}`,
+                                `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}:${mine?statusFilter:'open'}`,
                             );
                         }
                     })
@@ -476,6 +487,7 @@ export default function TaskBoard({
                     ))}
                 </div>
             )}
+            {cursor&&loadedFeedKey===feedKey&&<button type="button" className="outline-button" disabled={moreBusy||loading} onClick={()=>void loadMore()}>{moreError?growthWords[lang].retry:growthWords[lang].more}</button>}
             {selectedId && (
                 <Modal
                     title={t.taskDetail}
@@ -570,6 +582,7 @@ export default function TaskBoard({
                                         {actionError}
                                     </p>
                                 )}
+                                {user?.id===detail.task.customerId&&detail.task.proId&&['completed','cancelled'].includes(detail.task.status)&&<div className="notice"><button type="button" className="outline-button" onClick={()=>onRepeat(detail.task)}>{growthWords[lang].again}</button><p>{growthWords[lang].priceNote}</p></div>}
                                 {user && <TaskPhotos store={photoDrafts} onDraftChange={onChatDraftChange} taskId={task.id} lang={lang} user={user} canUpload={owner && task.status === "open"} />}
                                 {(task as Task & {preferredTime?:string}).preferredTime && <p className="notice">{(task as Task & {preferredTime?:string}).preferredTime}</p>}
                                 {owner && ["open","assigned","completion_requested"].includes(task.status) && (

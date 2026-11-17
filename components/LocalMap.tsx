@@ -4,7 +4,7 @@ import type { Map as LeafletMap, LayerGroup } from "leaflet";
 import type { Profile } from "../lib/server/contracts";
 import type { Lang, Text } from "../lib/client/i18n";
 import "leaflet/dist/leaflet.css";
-import { groupProfilesByLocation } from "../lib/client/map-groups";
+import { clusterProfiles } from "../lib/client/map-groups";
 import { exampleWords } from "../lib/client/example-text";
 export interface WorkPoint {
     id: string;
@@ -19,7 +19,7 @@ interface Props {
     selected: string | null;
     center: [number, number];
     onSelect: (id: string) => void;
-    onMove?: (point: {lat:number;lng:number;radiusKm?:number}) => void;
+    onMove?: (point: {lat:number;lng:number;radiusKm?:number;west?:number;south?:number;east?:number;north?:number}) => void;
     t: Text;
     lang: Lang;
     works?: WorkPoint[];
@@ -58,7 +58,7 @@ export default function LocalMap({
                     attributionControl: true,
                 }).setView(center, 14);
                 map.current = instance;
-                instance.on("dragend", () => { const point=instance.getCenter(); moveRef.current?.({lat:Math.round(point.lat*100)/100,lng:Math.round(point.lng*100)/100}); });
+                instance.on("dragend", () => { const point=instance.getCenter(),bounds=instance.getBounds(),wrap=(n:number)=>((n+180)%360+360)%360-180,round=(n:number)=>Math.round(n*100)/100; moveRef.current?.({lat:round(point.lat),lng:round(point.lng),west:bounds.getEast()-bounds.getWest()>=360?-180:round(wrap(bounds.getWest())),east:bounds.getEast()-bounds.getWest()>=360?180:round(wrap(bounds.getEast())),south:round(Math.max(-90,bounds.getSouth())),north:round(Math.min(90,bounds.getNorth()))}); });
                 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
                     maxZoom: 18,
                     attribution:
@@ -94,8 +94,10 @@ export default function LocalMap({
             const compact = window.matchMedia("(max-width: 700px), (max-width: 950px) and (max-height: 500px) and (pointer: coarse)").matches;
             // Keep the search area above the mobile card rail. Stored coordinates
             // and the search radius remain unchanged; this only frames the map.
+            const railHeight=container.current?.closest(".discovery-grid")?.querySelector(".results-panel")?.getBoundingClientRect().height||0;
+            const offset=Math.min(instance.getSize().y*0.46,railHeight/2+50);
             const target = compact && hasProfiles
-                ? instance.unproject(instance.project(center, 14).add([0, Math.min(96, instance.getSize().y * 0.2)]), 14)
+                ? instance.unproject(instance.project(center, 14).add([0, offset]), 14)
                 : center;
             if (window.matchMedia("(prefers-reduced-motion: reduce)").matches)
                 instance.setView(target, 14, { animate: false });
@@ -117,7 +119,7 @@ export default function LocalMap({
             })
                 .addTo(markers.current)
                 .bindTooltip(t.searchPoint);
-            for (const group of groupProfilesByLocation(profiles)) {
+            for (const group of clusterProfiles(profiles)) {
                 const p = group[0],
                     grouped = group.length > 1;
                 const active = group.some((profile) => profile.id === selected);

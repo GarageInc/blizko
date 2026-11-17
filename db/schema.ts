@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { sqliteTable, text, integer, real, index, uniqueIndex, check } from "drizzle-orm/sqlite-core";
 
 export const users = sqliteTable("users", {
+    accountState:text("account_state").notNull().default("active"),deletedAt:text("deleted_at"),
     id: text("id").primaryKey(), name: text("name").notNull(), role: text("role").notNull().default("customer"),
     avatarUrl: text("avatar_url"), createdAt: text("created_at").notNull(),
 });
@@ -22,7 +23,7 @@ export const profiles = sqliteTable("profiles", {
     id: text("id").primaryKey().references(() => users.id), category: text("category").notNull(), bio: text("bio").notNull(),
     priceFrom: real("price_from").notNull(), lat: real("lat").notNull(), lng: real("lng").notNull(), area: text("area").notNull(),
     available: integer("available").notNull().default(1), hidden: integer("hidden").notNull().default(0),
-}, t => [index("profile_search").on(t.hidden, t.category, t.lat, t.lng), check("profile_price", sql`${t.priceFrom} >= 0`)]);
+}, t => [index("profile_search").on(t.hidden, t.category, t.lat, t.lng), index("profile_map").on(t.hidden,t.lat,t.lng), check("profile_price", sql`${t.priceFrom} >= 0`)]);
 export const neighborhoodVisits = sqliteTable("neighborhood_visits", {
     clientId: text("client_id"), requestHash: text("request_hash"),
     id: text("id").primaryKey(), proId: text("pro_id").notNull().references(() => users.id), category: text("category").notNull(), area: text("area").notNull(),
@@ -36,7 +37,7 @@ export const tasks = sqliteTable("tasks", {
     title: text("title").notNull(), description: text("description").notNull(), category: text("category").notNull(),
     lat: real("lat").notNull(), lng: real("lng").notNull(), area: text("area").notNull(), budget: real("budget"),
     status: text("status").notNull().default("open"), createdAt: text("created_at").notNull(), hidden: integer("hidden").notNull().default(0), disputeReason: text("dispute_reason"), completedAt: text("completed_at"), shareLocation: integer("share_location").notNull().default(0),
-}, t => [index("task_search").on(t.hidden, t.status, t.category), index("task_customer").on(t.customerId), index("task_pro").on(t.proId), index("task_invited_pro").on(t.invitedProId, t.status),index("task_visit").on(t.visitId,t.status),uniqueIndex("task_retry").on(t.customerId,t.clientId),uniqueIndex("task_replacement").on(t.replacesTaskId)]);
+}, t => [index("task_search").on(t.hidden, t.status, t.category), index("task_customer").on(t.customerId),index("task_feed_page").on(t.hidden,t.createdAt,t.id),index("task_customer_page").on(t.customerId,t.createdAt,t.id), index("task_pro").on(t.proId), index("task_invited_pro").on(t.invitedProId, t.status),index("task_visit").on(t.visitId,t.status),uniqueIndex("task_retry").on(t.customerId,t.clientId),uniqueIndex("task_replacement").on(t.replacesTaskId)]);
 export const bids = sqliteTable("bids", {
     id: text("id").primaryKey(), taskId: text("task_id").notNull().references(() => tasks.id), proId: text("pro_id").notNull().references(() => users.id),
     price: real("price"), message: text("message").notNull(), createdAt: text("created_at").notNull(), createdDay: text("created_day").notNull(),
@@ -44,7 +45,7 @@ export const bids = sqliteTable("bids", {
 export const reviews = sqliteTable("reviews", {
     id: text("id").primaryKey(), taskId: text("task_id").notNull().references(() => tasks.id), authorId: text("author_id").notNull().references(() => users.id),
     proId: text("pro_id").notNull().references(() => users.id), rating: integer("rating").notNull(), comment: text("comment").notNull(), createdAt: text("created_at").notNull(), hidden: integer("hidden").notNull().default(0),
-}, t => [uniqueIndex("one_review_per_task").on(t.taskId), index("review_pro").on(t.proId), check("review_rating", sql`${t.rating} BETWEEN 1 AND 5`), check("review_not_self", sql`${t.authorId} <> ${t.proId}`)]);
+}, t => [uniqueIndex("one_review_per_task").on(t.taskId), index("review_pro").on(t.proId),index("review_page").on(t.proId,t.hidden,t.createdAt,t.id), check("review_rating", sql`${t.rating} BETWEEN 1 AND 5`), check("review_not_self", sql`${t.authorId} <> ${t.proId}`)]);
 export const messages = sqliteTable("messages", {
     kind:text("kind").notNull().default("text"),quoteId:text("quote_id"),
     threadProId: text("thread_pro_id").references(() => users.id), clientId: text("client_id"),
@@ -122,3 +123,19 @@ export const emailOutbox=sqliteTable("email_outbox",{
 export const emailConsentEvents=sqliteTable("email_consent_events",{
     id:text("id").primaryKey(),subscriptionId:text("subscription_id").notNull().references(()=>emailSubscriptions.id),kind:text("kind").notNull(),policyVersion:text("policy_version").notNull(),consentText:text("consent_text").notNull(),createdAt:text("created_at").notNull(),
 },t=>[index("email_consent_history").on(t.subscriptionId,t.createdAt)]);
+
+export const favorites=sqliteTable("favorites",{
+    userId:text("user_id").notNull().references(()=>users.id),proId:text("pro_id").notNull().references(()=>profiles.id),createdAt:text("created_at").notNull(),
+},t=>[uniqueIndex("favorite_owner_pro").on(t.userId,t.proId),index("favorite_page").on(t.userId,t.createdAt,t.proId)]);
+export const accountDeletions=sqliteTable("account_deletions",{
+    id:text("id").primaryKey(),userId:text("user_id").notNull().unique().references(()=>users.id),status:text("status").notNull().default("pending"),reason:text("reason"),requestedAt:text("requested_at").notNull(),updatedAt:text("updated_at").notNull(),completedAt:text("completed_at"),retentionNote:text("retention_note").notNull().default(""),
+},t=>[index("deletion_pending").on(t.status,t.updatedAt)]);
+export const accountDeletionObjects=sqliteTable("account_deletion_objects",{
+    id:text("id").primaryKey(),key:text("key").notNull().unique(),requestId:text("request_id").notNull().references(()=>accountDeletions.id),status:text("status").notNull().default("queued"),attempts:integer("attempts").notNull().default(0),leaseUntil:text("lease_until"),lastError:text("last_error"),
+},t=>[index("deletion_object_pending").on(t.requestId,t.status,t.leaseUntil)]);
+export const deletedIdentities=sqliteTable("deleted_identities",{
+    provider:text("provider").notNull(),subjectHash:text("subject_hash").notNull(),createdAt:text("created_at").notNull(),
+},t=>[uniqueIndex("deleted_provider_subject").on(t.provider,t.subjectHash)]);
+export const accountUploads=sqliteTable("account_uploads",{
+ id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>users.id),objectKey:text("object_key").notNull(),status:text("status").notNull().default("writing"),startedAt:text("started_at").notNull(),
+},t=>[index("account_upload_owner").on(t.userId,t.status)]);

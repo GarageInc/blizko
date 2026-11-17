@@ -1,3 +1,4 @@
+import {putAccountObject} from './account-upload.ts';
 import { notificationStatement } from './notifications.ts';
 import { ApiError, json, readBody, textField, numberField, hash } from './core.ts';
 import type { Task, User } from './contracts.ts';
@@ -110,7 +111,8 @@ export async function handleChats(request:Request,env:Cloudflare.Env,user:User|n
         }
         if(row.requestHash!==requestHash)throw new ApiError('IDEMPOTENCY_CONFLICT',409);
         // Retain the reservation on storage failure: retry repairs this same object, cleanup expires abandoned rows.
-        await env.BUCKET.put(row.objectKey,file.bytes,{httpMetadata:{contentType:file.mime}});
+        await putAccountObject(env,user.id,row.objectKey,file.bytes,{httpMetadata:{contentType:file.mime}});
+        if(!await db.prepare("SELECT id FROM users WHERE id=? AND account_state='active'").bind(user.id).first()){await env.BUCKET.delete(row.objectKey);throw new ApiError('ACCOUNT_NOT_ACTIVE',409);}
         return json({attachment:fileResult({id:row.id,name:file.name,mime:file.mime,size:file.size})},created?201:200);
     }
 

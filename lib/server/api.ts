@@ -1,3 +1,6 @@
+import {pagination,viewport,type PageOrder} from "./pagination.ts";
+import {handleAccountDeletion} from "./account-deletion.ts";
+import {handleFavorites} from "./favorites.ts";
 import {handleEmailSubscriptions} from "./email-subscriptions.ts";
 import {handleLegalApi} from "./legal-api.ts";
 import {handleProfileImports} from "./profile-imports.ts";
@@ -65,7 +68,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     const local=isLocalDevelopment(request,development);
     const withdrawalBody=path==='profile/publication'&&method==='PATCH'?await readBody(request.clone() as Request).catch(()=>null):null;
     const withdrawal=withdrawalBody?.published===false&&Object.keys(withdrawalBody).length===1;
-    if(method!=='GET'&&method!=='DELETE'&&!local&&!legalReadiness(env).ready&&!withdrawal&&path!=='auth/logout'&&path!=='email/unsubscribe')throw new ApiError('LEGAL_SETUP_REQUIRED',503);
+    if(method!=='GET'&&method!=='DELETE'&&!local&&!legalReadiness(env).ready&&!withdrawal&&path!=='auth/logout'&&path!=='email/unsubscribe'&&path!=='account/deletion'&&!path.startsWith('legal/admin/deletions'))throw new ApiError('LEGAL_SETUP_REQUIRED',503);
     const db = database(env);
     if (path === "auth/demo" && method === "POST") {
         if (!isLocalDevelopment(request, development)) throw new ApiError("NOT_FOUND", 404);
@@ -88,6 +91,17 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         const response=json({ok:true});response.headers.append('Set-Cookie',cookie(request,'blizko_session','',0));response.headers.append('Set-Cookie',cookie(request,deviceCookie,'',0));return response;
     }
     const user = await currentUser(request, env, development);
+    const reorder=path.match(/^tasks\/([\w-]{1,128})\/reorder$/);
+    if(reorder&&method==='GET'){
+        const actor=requireUser(user);
+        const task=await loadTask(db,reorder[1],actor);
+        if(task.customerId!==actor.id)throw new ApiError('FORBIDDEN',403);
+        if(!['completed','cancelled'].includes(task.status)||!task.proId)throw new ApiError('INVALID_STATE',409);
+        if(!await db.prepare("SELECT p.id FROM profiles p JOIN users u ON u.id=p.id WHERE p.id=? AND p.hidden=0 AND u.account_state='active'").bind(task.proId).first())throw new ApiError('INVITATION_UNAVAILABLE',409);
+        return json({draft:{title:task.title,description:task.description,category:task.category,area:task.area,lat:task.lat,lng:task.lng,invitedProId:task.proId},previousBudget:task.budget});
+    }
+    const deletionResponse=await handleAccountDeletion(request,env,user,path);if(deletionResponse)return deletionResponse;
+    const favoriteResponse=await handleFavorites(request,env,user,path);if(favoriteResponse)return favoriteResponse;
     const emailResponse=await handleEmailSubscriptions(request,env,user,path);if(emailResponse)return emailResponse;
     const legalResponse=await handleLegalApi(request,env,user,path);if(legalResponse)return legalResponse;
     const importResponse=await handleProfileImports(request,env,user,path);if(importResponse)return importResponse;
@@ -99,7 +113,8 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     const visitResponse = await handleVisits(request, env, user, path); if (visitResponse) return visitResponse;
     if (path === "me" && method === "GET") {const device=user?await browserDevice(request):null;return json({user,...(user?await bidUsage(db,user.id):{bidsToday:0,dailyBidLimit:10}),isAdmin:await isAdminSession(request,env,user),resetsAt:`${new Date(Date.now()+86400_000).toISOString().slice(0,10)}T00:00:00.000Z`},200,device?.setCookie?{'Set-Cookie':device.setCookie}:{});}
     if (path === "profiles" && method === "GET") {
-        const where = ["p.hidden=0"]; const bindings: (string | number)[] = [];
+        const where = ["p.hidden=0", "u.account_state='active'"]; const bindings: (string | number)[] = [];
+        if(url.searchParams.get("favorites")==="true"){const actor=requireUser(user);where.push("EXISTS(SELECT 1 FROM favorites f WHERE f.user_id=? AND f.pro_id=p.id)");bindings.push(actor.id);}
         if (url.searchParams.get("profileId")) { where.push("p.id=?"); bindings.push(textField(url.searchParams.get("profileId"), 100)); }
         if (url.searchParams.get("category")) { where.push("p.category=?"); bindings.push(categoryField(url.searchParams.get("category"))); }
         if (url.searchParams.get("q")) {
@@ -138,19 +153,27 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
             projectionBindings.push(location.lat, location.lat, location.lng);
             outerWhere.push("distanceKm<=?"); outerBindings.push(radiusKm);
         }
-        const order = url.searchParams.get("sort") === "distance" && hasLat ? "distanceKm ASC,rating DESC,reviewCount DESC,id" : `rating DESC,reviewCount DESC,${hasLat ? "distanceKm ASC," : ""}id`;
-        const result = await db.prepare(`SELECT * FROM (SELECT ${user ? profileColumns : anonymousProfileColumns}${distanceProjection} FROM profiles p JOIN users u ON u.id=p.id WHERE ${where.join(" AND ")})${outerWhere.length ? ` WHERE ${outerWhere.join(" AND ")}` : ""} ORDER BY ${order} LIMIT 200`).bind(...projectionBindings, ...bindings, ...outerBindings).all<Profile>();
-        return json({ profiles: result.results.map(profile => profileResult(profile, !user)) });
+        const order:PageOrder=[{column:"rating",key:"rating",direction:"DESC",type:"number"},{column:"reviewCount",key:"reviewCount",direction:"DESC",type:"number"}];
+        if(hasLat){const distance:PageOrder[number]={column:"distanceKm",key:"distanceKm",direction:"ASC",type:"number"};if(url.searchParams.get("sort")==="distance")order.unshift(distance);else order.push(distance);}
+        order.push({column:"id",key:"id",direction:"ASC",type:"string"});
+        const page=await pagination(url,user?.id??null,order,200),bounds=viewport(url,"p");
+        if(bounds.predicate){where.push(bounds.predicate);bindings.push(...bounds.bindings);}
+        if(page.predicate)outerWhere.push(page.predicate);
+        const result = await db.prepare(`SELECT * FROM (SELECT ${user ? profileColumns : anonymousProfileColumns}${distanceProjection} FROM profiles p JOIN users u ON u.id=p.id WHERE ${where.join(" AND ")})${outerWhere.length ? ` WHERE ${outerWhere.join(" AND ")}` : ""} ORDER BY ${page.orderBy} LIMIT ?`).bind(...projectionBindings, ...bindings, ...outerBindings,...page.bindings,page.limit+1).all<Profile>();
+        const {items,...metadata}=page.finish(result.results);return json({ profiles: items.map(profile => profileResult(profile, !user)),...metadata });
     }
     const profileMatch = path.match(/^profiles\/([^/]+)$/);
     if (profileMatch && method === "GET") {
         const actor = requireUser(user);
         const id = profileMatch[1];
-        const profile = await db.prepare(`SELECT ${profileColumns} FROM profiles p JOIN users u ON u.id=p.id WHERE p.id=? AND p.hidden=0`).bind(id).first<Profile>();
+        const profile = await db.prepare(`SELECT ${profileColumns} FROM profiles p JOIN users u ON u.id=p.id WHERE p.id=? AND p.hidden=0 AND u.account_state='active'`).bind(id).first<Profile>();
         if (!profile) throw new ApiError("NOT_FOUND", 404);
-        const reviews = await db.prepare("SELECT r.id,u.name AS authorName,r.rating,r.comment,r.created_at AS createdAt,t.category AS taskTitle FROM reviews r JOIN users u ON u.id=r.author_id JOIN tasks t ON t.id=r.task_id WHERE r.pro_id=? AND r.hidden=0 AND t.hidden=0 AND t.status='completed' AND (t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?) ORDER BY r.created_at DESC LIMIT 100").bind(id, actor.id, actor.id).all<Review>();
-        const works = await db.prepare("SELECT t.id,c.lat,c.lng,t.category AS taskTitle,t.category,t.completed_at AS completedAt FROM tasks t JOIN checkins c ON c.task_id=t.id WHERE t.pro_id=? AND t.status='completed' AND t.hidden=0 AND t.share_location=1 AND (t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?) ORDER BY t.completed_at DESC LIMIT 100").bind(id, actor.id, actor.id).all();
-        return json({ profile: profileResult(profile), reviews: reviews.results, works: works.results.map(work => ({ ...work, hasCheckin: true, customerConfirmed: true })) });
+        const reviewPage=await pagination(url,actor.id,[{column:"r.created_at",key:"createdAt",direction:"DESC",type:"string"},{column:"r.id",key:"id",direction:"DESC",type:"string"}],100,"reviews","reviewsCursor","reviewsLimit");
+        const workPage=await pagination(url,actor.id,[{column:"t.completed_at",key:"completedAt",direction:"DESC",type:"string"},{column:"t.id",key:"id",direction:"DESC",type:"string"}],100,"works","worksCursor","worksLimit");
+        const reviews = await db.prepare(`SELECT r.id,u.name AS authorName,r.rating,r.comment,r.created_at AS createdAt,t.category AS taskTitle FROM reviews r JOIN users u ON u.id=r.author_id JOIN tasks t ON t.id=r.task_id WHERE r.pro_id=? AND r.hidden=0 AND t.hidden=0 AND t.status='completed' AND (t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?) ${reviewPage.predicate?'AND '+reviewPage.predicate:''} ORDER BY ${reviewPage.orderBy} LIMIT ?`).bind(id,actor.id,actor.id,...reviewPage.bindings,reviewPage.limit+1).all<Review>();
+        const works = await db.prepare(`SELECT t.id,c.lat,c.lng,t.category AS taskTitle,t.category,t.completed_at AS completedAt FROM tasks t JOIN checkins c ON c.task_id=t.id WHERE t.pro_id=? AND t.status='completed' AND t.hidden=0 AND t.share_location=1 AND (t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?) ${workPage.predicate?'AND '+workPage.predicate:''} ORDER BY ${workPage.orderBy} LIMIT ?`).bind(id,actor.id,actor.id,...workPage.bindings,workPage.limit+1).all();
+        const {items:reviewItems,...reviewsPage}=reviewPage.finish(reviews.results),{items:workItems,...worksPage}=workPage.finish(works.results);
+        return json({profile:profileResult(profile),reviews:reviewItems,works:workItems.map(work=>({...work,hasCheckin:true,customerConfirmed:true})),reviewsPage,worksPage});
     }
     if (path === "profile" && method === "GET") {
         const actor = requireUser(user);
@@ -179,12 +202,17 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         return json({ id: actor.id, user: { ...actor, name, role: "pro" } });
     }
     if (path === "tasks" && method === "GET") {
-        const where = ["t.hidden=0"]; const values: string[] = [];
+        const where = ["t.hidden=0"]; const values: (string | number)[] = [];
         if (user) { where.push("(t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?)"); values.push(user.id, user.id); }
         else where.push("t.invited_pro_id IS NULL");
         if (url.searchParams.get("mine") === "true") { const actor = requireUser(user); where.push("(t.customer_id=? OR t.pro_id=? OR t.invited_pro_id=? OR EXISTS(SELECT 1 FROM bids WHERE task_id=t.id AND pro_id=?))"); values.push(actor.id, actor.id, actor.id, actor.id); }
         else where.push("t.status='open' AND (t.reservation_expires_at IS NULL OR t.reservation_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now'))");
         if (url.searchParams.get("category")) { where.push("t.category=?"); values.push(categoryField(url.searchParams.get("category"))); }
+        const taskStatus=url.searchParams.get('status');
+        if(taskStatus!==null){
+            if(!['active','past','all'].includes(taskStatus))throw new ApiError('INVALID_INPUT');
+            if(url.searchParams.get('mine')==='true'&&taskStatus!=='all')where.push(taskStatus==='active'?"t.status NOT IN ('completed','cancelled')":"t.status IN ('completed','cancelled')");
+        }
         if (url.searchParams.get("nearby") === "true") {
             const actor = requireUser(user);
             where.push(`EXISTS(SELECT 1 FROM profiles own WHERE own.id=? AND ${neighborhoodDistance("t")}<=own.service_radius_km)`);
@@ -193,8 +221,11 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
                 where.push("t.customer_id<>?"); values.push(actor.id);
             }
         }
-        const result = await db.prepare(`SELECT ${taskColumns} FROM tasks t WHERE ${where.join(" AND ")} ORDER BY t.created_at DESC LIMIT 100`).bind(...values).all<Task>();
-        return json({ tasks: result.results });
+        const page=await pagination(url,user?.id??null,[{column:"t.created_at",key:"createdAt",direction:"DESC",type:"string"},{column:"t.id",key:"id",direction:"DESC",type:"string"}],100),bounds=viewport(url,"t");
+        if(bounds.predicate){where.push(bounds.predicate);values.push(...bounds.bindings);}
+        if(page.predicate){where.push(page.predicate);values.push(...page.bindings);}
+        const result = await db.prepare(`SELECT ${taskColumns} FROM tasks t WHERE ${where.join(" AND ")} ORDER BY ${page.orderBy} LIMIT ?`).bind(...values,page.limit+1).all<Task>();
+        const {items,...metadata}=page.finish(result.results);return json({tasks:items,...metadata});
     }
     if (path === "tasks" && method === "POST") {
         const actor = requireUser(user); const input = await readBody(request); const id = crypto.randomUUID(); const now = new Date().toISOString();
@@ -448,7 +479,8 @@ export async function handleApi(request: Request, env: Cloudflare.Env, developme
     const requestId = crypto.randomUUID();
     try { const response = await dispatch(request, env, development, requestId); response.headers.set("X-Request-Id", requestId); return response; }
     catch (error) {
-        const known = error instanceof ApiError; const code = known ? error.code : "INTERNAL_ERROR"; const status = known ? error.status : 500;
+        const failure=error instanceof Error&&error.message.includes('ACCOUNT_NOT_ACTIVE')?new ApiError('ACCOUNT_NOT_ACTIVE',409):error;
+        const known = failure instanceof ApiError; const code = known ? failure.code : "INTERNAL_ERROR"; const status = known ? failure.status : 500;
         if (status >= 500) {
             const segments=new URL(request.url).pathname.split("/").filter(Boolean);
             const allowed=new Set(["api","auth","me","profiles","profile","tasks","bids","messages","select","complete","confirm","dispute","cancel","replace","decline","review","checkin","reports","admin","chats","attachments","quotes","accept","visits","notifications","photos","locations","task-photos","pilot","subscriptions","read"]);

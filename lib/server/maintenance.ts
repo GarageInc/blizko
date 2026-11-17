@@ -1,3 +1,4 @@
+import {maintainAccountDeletions} from "./account-deletion.ts";
 import { cleanupPendingTaskPhotos } from './task-photos.ts';
 import { deliverNotifications } from './notifications.ts';
 export async function runMaintenance(env:Cloudflare.Env){
@@ -21,5 +22,7 @@ export async function runMaintenance(env:Cloudflare.Env){
     await db.prepare("DELETE FROM email_outbox WHERE subscription_id IN (SELECT id FROM email_subscriptions WHERE status='pending' AND requested_at<? AND NOT EXISTS(SELECT 1 FROM email_consent_events e WHERE e.subscription_id=email_subscriptions.id AND e.kind IN ('confirmed','withdrawn')))").bind(new Date(Date.now()-7*86400_000).toISOString()).run();
     await db.prepare("DELETE FROM email_consent_events WHERE subscription_id IN (SELECT id FROM email_subscriptions WHERE status='pending' AND requested_at<? AND NOT EXISTS(SELECT 1 FROM email_consent_events e WHERE e.subscription_id=email_subscriptions.id AND e.kind IN ('confirmed','withdrawn')))").bind(new Date(Date.now()-7*86400_000).toISOString()).run();
     await db.prepare("DELETE FROM email_subscriptions WHERE status='pending' AND requested_at<? AND NOT EXISTS(SELECT 1 FROM email_consent_events e WHERE e.subscription_id=email_subscriptions.id AND e.kind IN ('confirmed','withdrawn'))").bind(new Date(Date.now()-7*86400_000).toISOString()).run();
+    await maintainAccountDeletions(env);
+    await db.prepare("DELETE FROM account_uploads WHERE status='finished' AND started_at<? AND (EXISTS(SELECT 1 FROM attachments a WHERE a.object_key=account_uploads.object_key) OR EXISTS(SELECT 1 FROM task_photos p WHERE p.object_key=account_uploads.object_key) OR EXISTS(SELECT 1 FROM public_profiles p WHERE p.photo_key=account_uploads.object_key))").bind(new Date(Date.now()-86400_000).toISOString()).run();
     const delivery=await deliverNotifications(env,2);return {removed,...delivery};
 }

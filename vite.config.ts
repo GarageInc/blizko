@@ -59,6 +59,7 @@ export default defineConfig(async ({ command }) => {
       cloudflare({
         viteEnvironment: { name: "rsc", childEnvironments: ["ssr"] },
         inspectorPort: false,
+        persistState: process.env.BLIZKO_PREVIEW_STATE_DIR ? {path:process.env.BLIZKO_PREVIEW_STATE_DIR} : true,
         config: {
           ...localBindingConfig,
           ...(command === "serve"
