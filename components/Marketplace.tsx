@@ -7,7 +7,7 @@ class PhotoDraftQueue implements PhotoDraftStore {
     entries: PhotoDraftStore['entries'] = new Map();
     reset() { this.generation++; this.entries.clear(); }
 }
-import { useLayoutEffect, useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { useEffectEvent, useLayoutEffect, useCallback, useEffect, useMemo, useState, useRef } from "react";
 import dynamic from "next/dynamic";
 import type {
     Profile,
@@ -202,7 +202,7 @@ export default function Marketplace() {
         };
         window.addEventListener("beforeunload", protect);
         return () => window.removeEventListener("beforeunload", protect);
-    }, [profileDirty, publicationDirty, taskDraft]);
+    }, [profileDirty, publicationDirty, taskDraft, photoDrafts, chatDrafts, taskDrafts]);
     useEffect(()=>{
         if(!('serviceWorker' in navigator))return;
         const open=(event:MessageEvent)=>{
@@ -215,7 +215,7 @@ export default function Marketplace() {
             navigate({...parseRoute(path.split('?')[1]||''),dialog:null,pro:null});
         };
         navigator.serviceWorker.addEventListener('message',open);return()=>navigator.serviceWorker.removeEventListener('message',open);
-    },[profileDirty,publicationDirty,taskDraft,lang,navigate]);
+    },[profileDirty,publicationDirty,taskDraft,lang,navigate,photoDrafts,chatDrafts,taskDrafts]);
     const profileGate = useRef(createRequestGate());
     const [ready, setReady] = useState(false);
     const [loadError, setLoadError] = useState("");
@@ -224,7 +224,8 @@ export default function Marketplace() {
         bidsToday: 0,
         dailyBidLimit: 10,
     });
-    const actorRef = useRef(me.user?.id);
+    const viewerId = me.user?.id;
+    const actorRef = useRef(viewerId);
     useLayoutEffect(() => { actorRef.current = me.user?.id; }, [me.user?.id]);
     const [providers, setProviders] = useState<AuthProvider[]>([]);
     const [demoAvailable, setDemoAvailable] = useState(false);
@@ -300,11 +301,11 @@ export default function Marketplace() {
                 if (mounted.current && current()) notify(t.geoDenied);
             });
         });
-    }, [identityReady, me.user?.id, navigate, notify, t.geoDenied]);
+    }, [identityReady, viewerId, navigate, notify, t.geoDenied]);
     useEffect(() => {
         let stopped=false,active=false;
         const refresh=async()=>{
-            if(active||!me.user||document.visibilityState!=="visible"||!navigator.onLine)return;
+            if(active||!viewerId||document.visibilityState!=="visible"||!navigator.onLine)return;
             active=true;
             try {const [chats,notifications]=await Promise.all([api<{threads:{unread:number}[]}>("/chats"),api<{unread:number}>("/notifications")]);if(!stopped)setUnread(Math.max(chats.threads.reduce((sum,thread)=>sum+thread.unread,0),notifications.unread));}catch{}finally{active=false;}
         };
@@ -312,7 +313,7 @@ export default function Marketplace() {
         setUnread(0);void refresh();const timer=setInterval(()=>void refresh(),30000);
         document.addEventListener("visibilitychange",refresh);window.addEventListener("online",refresh);window.addEventListener("blizko:notifications-read",refresh);
         return()=>{stopped=true;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("online",refresh);window.removeEventListener("blizko:notifications-read",refresh);};
-    },[me.user?.id,tab]);
+    },[viewerId,tab]);
     const refreshMe = useCallback(async () => {
         const current = identityGate.current.begin();
         try {
@@ -324,7 +325,9 @@ export default function Marketplace() {
         }
     }, []);
     const loadProfiles = useCallback(async () => {
-        const current = profileGate.current.begin();profilesGeneration.current++;
+        const requestedActor = viewerId;
+        const requestCurrent = profileGate.current.begin();
+        const current = () => requestCurrent() && actorRef.current === requestedActor;profilesGeneration.current++;
         setExamplesLoaded(false);
         setLoadError("");
         try {
@@ -353,23 +356,22 @@ export default function Marketplace() {
             if (current()) setReady(true);
         }
     }, [
-        center[0],
-        center[1],
+        center,
         route.radiusKm,
         category,
         onlyAvailable,
         onlyVerified,
         sort,
-        me.user?.id,
+        viewerId,
         search,
         onlyFavorites,searchViewport,
     ]);
     useEffect(()=>{
         // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset favorites when authenticated identity changes; stale responses are gated.
         let active=true;const version=++favoriteVersion.current;setFavoriteIds([]);setOnlyFavorites(false);
-        if(me.user)void api<{ids:string[]}>('/favorites').then(result=>{if(active&&favoriteVersion.current===version)setFavoriteIds(result.ids);}).catch(()=>{});
+        if(viewerId)void api<{ids:string[]}>('/favorites').then(result=>{if(active&&favoriteVersion.current===version)setFavoriteIds(result.ids);}).catch(()=>{});
         return()=>{active=false;};
-    },[me.user?.id]);
+    },[viewerId]);
     async function toggleFavorite(id:string){
         if(!me.user){requireAuth('login');return;}
         if(favoriteLock.current)return;favoriteLock.current=true;favoriteVersion.current++;const actor=me.user.id,was=favoriteIds.includes(id);setFavoriteBusy(id);
@@ -403,19 +405,19 @@ export default function Marketplace() {
         setProfileDraft({});
         setProfileDirty(false);setPublicationDirty(false);
         let stale = false;
-        if (me.user)
+        if (viewerId)
             void api<{ profile: Profile | null; }>("/profile")
                 .then((r) => {
                     if (!stale) {
                         setOwnProfile(r.profile);
-                        setOwnProfileActor(me.user?.id || null);
+                        setOwnProfileActor(viewerId || null);
                     }
                 })
                 .catch(() => {});
         return () => {
             stale = true;
         };
-    }, [me.user?.id]);
+    }, [viewerId, photoDrafts, chatDrafts, taskDrafts]);
     useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect -- Synchronize UI selection with browser route changes.
         if (route.pro) setSelected(route.pro);
@@ -494,7 +496,6 @@ export default function Marketplace() {
             );
     }, [
         catalogProfiles,
-        t,
         lang,
         search,
         category,
@@ -526,7 +527,7 @@ export default function Marketplace() {
             setDetailLoading(false);
             return;
         }
-        if (!me.user) {
+        if (!viewerId) {
             let stale = false;
             api<{ profiles: Profile[]; }>(
                 `/profiles?profileId=${encodeURIComponent(selected)}`,
@@ -565,7 +566,7 @@ export default function Marketplace() {
         return () => {
             stale = true;
         };
-    }, [selected, t, notify, me.user?.id]);
+    }, [selected, t, notify, viewerId]);
     async function moreProfileDetail(kind:'reviews'|'works'){
         const cursor=kind==='reviews'?reviewsCursor:worksCursor,id=selected,actor=me.user?.id;
         if(!cursor||!id||!actor||detailMoreLock.current)return;detailMoreLock.current=true;setDetailMoreBusy(true);
@@ -641,8 +642,8 @@ export default function Marketplace() {
             setModal("login");
         }
     }
-    useEffect(() => {
-        if (!me.user || !ready) return;
+    const restoreIntent = useEffectEvent(() => {
+        if (!viewerId || !ready) return;
         try {
             const intent = sessionStorage.getItem("blizko:intent");
             sessionStorage.removeItem("blizko:intent");
@@ -652,7 +653,6 @@ export default function Marketplace() {
                 setCategory(taskCategory);
             const pendingTask = sessionStorage.getItem("blizko:return-task");
             sessionStorage.removeItem("blizko:return-task");
-            // eslint-disable-next-line react-hooks/set-state-in-effect -- Restore a pending browser intent after identity has been established.
             if (pendingTask) setReturnTask(pendingTask);
             const previous = sessionStorage.getItem("blizko:return-route");
             sessionStorage.removeItem("blizko:return-route");
@@ -666,7 +666,7 @@ export default function Marketplace() {
             if (visitId) {
                 setPendingVisitId(visitId);
                 void api<{ visits: Visit[] }>(`/visits?visitId=${encodeURIComponent(visitId)}`).then(result => {
-                    if (actorRef.current !== me.user?.id) return;
+                    if (actorRef.current !== viewerId) return;
                     const visit = result.visits[0];
                     setJoinedVisit(visit || null);
                     if (visit) {
@@ -687,15 +687,18 @@ export default function Marketplace() {
             } else if (intent === "create" || intent === "pro")
                 navigate({ dialog: intent, pro: null, task: null });
         } catch {}
-    }, [me.user?.id, ready]);
-    useEffect(() => {
+    });
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Consume pending browser intent after session readiness; Effect Event supplies current route helpers.
+    useEffect(() => { restoreIntent(); }, [viewerId, ready]);
+    const guardIntent = useEffectEvent(() => {
         if (
             identityReady &&
-            !me.user &&
+            !viewerId &&
             (modal === "create" || modal === "pro" || modal === "report")
         )
             requireAuth(modal);
-    }, [identityReady, me.user?.id, modal]);
+    });
+    useEffect(() => { guardIntent(); }, [identityReady, viewerId, modal]);
     function selectProfile(id: string) {
         setSelected(id);
         if (!me.user && !exampleMode) { requireAuth("profile"); try { sessionStorage.setItem("blizko:selected-pro",id); } catch {} return; }
@@ -2481,7 +2484,6 @@ function Avatar({ profile }: { profile: Profile; }) {
 
 function AreaSelect({
     value,
-    lang,
     onSelect,
 }: {
     value: string;

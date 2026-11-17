@@ -102,13 +102,14 @@ export default function TaskBoard({
         value: Detail;
     } | null>(null);
     const detail = detailCache?.viewer === viewer ? detailCache.value : null;
+    const detailTaskId = detail?.task.id;
     useEffect(()=>{
-        if(!chatProId || !detail)return;
+        if(!chatProId || !detailTaskId)return;
         const frame=requestAnimationFrame(()=>chatAnchor.current?.scrollIntoView({block:'start'}));
         return ()=>cancelAnimationFrame(frame);
-    },[chatProId,detail?.task.id]);
-    const setDetail = (value: Detail | null) =>
-        setDetailCache(value ? { viewer, value } : null);
+    },[chatProId,detailTaskId]);
+    const setDetail = useCallback((value: Detail | null) =>
+        setDetailCache(value ? { viewer, value } : null), [viewer]);
     const [loadedFeedKey, setLoadedFeedKey] = useState("");
     const selectedId = selectedTaskId;
     const setSelectedId = onSelectTask;
@@ -133,7 +134,6 @@ export default function TaskBoard({
     }
     const setPrice = (value: string) => setField("price", value),
         setBidMessage = (value: string) => setField("bidMessage", value),
-        setMessage = (value: string) => setField("message", value),
         setComment = (value: string) => setField("comment", value),
         setRating = (value: number) => setField("rating", value);
     const [share, setShare] = useState(false);
@@ -200,7 +200,7 @@ export default function TaskBoard({
                 }
             }
         },
-        [t, viewer],
+        [t, viewer, setDetail],
     );
     useEffect(() => {
         detailGate.current.invalidate();
@@ -213,7 +213,7 @@ export default function TaskBoard({
             setGeoConsent(false);
             void loadDetail(selectedId);
         }
-    }, [selectedId, loadDetail]);
+    }, [selectedId, loadDetail, setDetail]);
     useEffect(() => {
         const timer = setInterval(() => {
             if (
@@ -242,7 +242,7 @@ export default function TaskBoard({
             }
         }, 30000);
         return () => clearInterval(timer);
-    }, [selectedId, mine, user?.id, taskCategory, nearby, loadDetail, busy]);
+    }, [selectedId, mine, user?.id, taskCategory, nearby, loadDetail, busy, statusFilter]);
     const visibleTasks = (loadedFeedKey === feedKey ? tasks : []).filter(
         (task) =>
             !mine ||
@@ -288,10 +288,11 @@ export default function TaskBoard({
     function statusLabel(s: Task["status"]) {
         return s === "completed" ? t.completedStatus : t[s];
     }
+    const notificationTaskId=detail?.task.id, notificationUserId=user?.id;
     useEffect(()=>{
-        if(!user||!detail?.task)return;
-        void api('/notifications/read',{method:'POST',body:JSON.stringify({taskId:detail.task.id})}).then(()=>window.dispatchEvent(new Event('blizko:notifications-read'))).catch(()=>{});
-    },[user?.id,detail?.task.id]);
+        if(!notificationUserId||!notificationTaskId)return;
+        void api('/notifications/read',{method:'POST',body:JSON.stringify({taskId:notificationTaskId})}).then(()=>window.dispatchEvent(new Event('blizko:notifications-read'))).catch(()=>{});
+    },[notificationUserId,notificationTaskId]);
     const task = detail?.task;
     const owner = task?.customerId === user?.id;
     const assigned = task?.proId === user?.id;
