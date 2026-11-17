@@ -35,6 +35,8 @@ docker compose up -d
 
 ## Проверки до допуска пользователей
 
+`node --env-file=deploy/.env deploy/preflight.mjs` проверяет наличие origin, домена, секрета обслуживания, Google admin OAuth и готовность оператора, не печатая их значения. После настройки DNS/TLS добавьте `--url=https://ваш-домен/` для HTTP-проверок гостевого доступа и отклонения поддельных Sites headers. Успешный preflight не заменяет реальные OAuth callback, физические устройства и проверку размещения/договоров. При отсутствующих настройках он завершится с кодом 1; он не включает готовность автоматически и не покупает сервер.
+
 ```sh
 npm run typecheck
 node --experimental-strip-types --test lib/runtime/storage.test.ts

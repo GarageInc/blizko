@@ -23,7 +23,15 @@ qa_state=$(mktemp -d /tmp/blizko-http-qa.XXXXXX)
 BLIZKO_PREVIEW_STATE_DIR="$qa_state" npm run dev -- --host 127.0.0.1 --port 5192
 ```
 
-`BLIZKO_PREVIEW_STATE_DIR` changes the local persisted Worker D1/R2 directory, **not** the environment-file path. The dev Worker still reads `.dev.vars` from its disposable checkout. Verify startup applies every generated migration, including `0017`/`0018`, before the smoke run. If migrations are not automatically applied in the selected execution profile, apply the generated migrations to that same isolated state with the local D1 migration command used by the preview runner; never substitute a remote database.
+`BLIZKO_PREVIEW_STATE_DIR` changes the local persisted Worker D1/R2 directory, **not** the environment-file path. The dev Worker still reads `.dev.vars` from its disposable checkout. The local Vite profile does not automatically initialize a fresh database. In that checkout, build once to produce `dist/server/wrangler.json`, then apply all migrations to the **same fresh state** before the smoke run:
+
+```sh
+npm run build
+cat drizzle/*.sql > /tmp/blizko-qa-schema.sql
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to "$qa_state" --file /tmp/blizko-qa-schema.sql
+```
+
+Apply this combined schema only once to a new disposable database. Never substitute a remote binding or an existing database.
 
 In another terminal, using the same disposable checkout:
 

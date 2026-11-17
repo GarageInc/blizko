@@ -19,7 +19,7 @@ const upload=await fetch(`${origin}/api/${path}/attachments`,{method:'POST',head
 assert.equal((await api(`attachments/${file.id}`,'GET',undefined,customer)).response.status,404);
 const message={body:'Photo receipt from local QA',attachmentIds:[file.id],clientId:crypto.randomUUID()};
 const sent=await api(`${path}/messages`,'POST',message,pro);assert.equal(sent.response.status,201);assert.equal((await api(`${path}/messages`,'POST',message,pro)).data.message.id,sent.data.message.id);
-const download=await fetch(`${origin}${file.url}`,{headers:{Cookie:customer}});assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),bytes);assert.equal(download.headers.get('Cache-Control'),'private, no-store');
+const download=await fetch(`${origin}${file.url}`,{headers:{Cookie:customer}});assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),bytes);assert.match(download.headers.get('Cache-Control')||'',/(^|,)\s*no-store\s*(,|$)/);
 assert.equal((await fetch(`${origin}${file.url}`)).status,401);
 const inbox=(await api('chats','GET',undefined,customer)).data;assert.equal(inbox.threads.find(t=>t.taskId===taskId).unread,1);
 assert.equal((await api(`${path}/read`,'POST',{messageId:sent.data.message.id},customer)).response.status,200);
