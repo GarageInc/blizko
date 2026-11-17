@@ -33,5 +33,10 @@
     "test": "node --test tests/*.test.cjs",
     "lint": "eslint App.tsx app.config.ts index.ts src"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "11.0.9"
+    }
+  }
 }

@@ -47,10 +47,12 @@ export async function restore() {
     try {
       const s = JSON.parse(raw);
       if (
+        s.apiOrigin === origin &&
         typeof s.refreshToken === "string" &&
         typeof s.accessToken === "string"
       )
         session = s;
+      else await clearSession();
     } catch {
       await clearSession();
     }
@@ -76,9 +78,13 @@ async function save(s: Session, generation = epoch) {
     .catch(() => {})
     .then(async () => {
       if (generation !== epoch) throw new ApiError("AUTH_REQUIRED", 401);
-      await SecureStore.setItemAsync(storageKey, JSON.stringify(s), {
-        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      });
+      await SecureStore.setItemAsync(
+        storageKey,
+        JSON.stringify({ ...s, apiOrigin: origin }),
+        {
+          keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+        },
+      );
     });
   await storageWrites;
   if (generation !== epoch) throw new ApiError("AUTH_REQUIRED", 401);
@@ -148,6 +154,7 @@ export async function api<T = any>(
   }
 }
 export async function login(provider: string) {
+  const generation = epoch;
   const verifier = Array.from(await Crypto.getRandomBytesAsync(32), (b) =>
       b.toString(16).padStart(2, "0"),
     ).join(""),
@@ -170,6 +177,7 @@ export async function login(provider: string) {
     throw new Error("INVALID_AUTH_URL");
   const result = await Browser.openAuthSessionAsync(start.url, redirect);
   if (result.type !== "success") return null;
+  if (generation !== epoch) throw new ApiError("AUTH_REQUIRED", 401);
   const callback = new URL(result.url);
   if (
     `${callback.protocol}//${callback.host}${callback.pathname}` !== redirect ||
@@ -186,7 +194,7 @@ export async function login(provider: string) {
       redirect_uri: redirect,
     }),
   });
-  await save(s);
+  await save(s, generation);
   return s.user as User;
 }
 export async function logout() {
