@@ -27,11 +27,14 @@ export async function currentUser(request: Request, env: Cloudflare.Env, develop
         const user = await db.prepare("SELECT u.id, u.name, u.role, u.avatar_url AS avatarUrl FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?").bind(await hash(token), new Date().toISOString()).first<User>();
         if (user) return user;
     }
-    if(env.RUNTIME_KIND==='node'||(!isLocalDevelopment(request,development)&&!legalReadiness(env).ready))return null;
+    if(env.RUNTIME_KIND==='node')return null;
     // This capability is opt-in: the trusted gateway must strip client-supplied identity headers.
     if (env.SITES_AUTH_ENABLED !== "true" && !isLocalDevelopment(request, development)) return null;
     const subject = request.headers.get("oai-authenticated-user-id");
     if (!subject || subject.length > 256) return null;
+    // During a closed launch, trusted gateway users may access an existing account
+    // for their rights; never create one from these headers until collection is ready.
+    if(!isLocalDevelopment(request,development)&&!legalReadiness(env).ready)return db.prepare("SELECT u.id,u.name,u.role,u.avatar_url AS avatarUrl FROM users u JOIN oauth_accounts a ON a.user_id=u.id WHERE a.provider='chatgpt' AND a.subject=?").bind(subject).first<User>();
     let name = request.headers.get("oai-authenticated-user-full-name") ?? "ChatGPT user";
     if (request.headers.get("oai-authenticated-user-full-name-encoding") === "percent-encoded-utf-8") {
         try { name = decodeURIComponent(name); } catch { name = "ChatGPT user"; }

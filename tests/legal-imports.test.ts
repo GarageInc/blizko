@@ -37,3 +37,14 @@ test('publication and processing are separate; revocation closes public access a
  assert.equal((await f.request('legal/admin/requests','GET',undefined,other.cookie)).status,403);
  }finally{f.sqlite.close();}
 });
+test('closed enrollment preserves existing trusted gateway rights access without creating new users',async()=>{
+ const f=fixture();try{
+  f.env.SITES_AUTH_ENABLED='true';const headers={'oai-authenticated-user-id':'existing-gateway-user'};
+  const before=await (await f.request('me','GET',undefined,undefined,false,headers)).json() as {user:{id:string}|null};assert.ok(before.user);
+  f.env.LEGAL_READY='false';const after=await (await f.request('me','GET',undefined,undefined,false,headers)).json() as {user:{id:string}|null};assert.equal(after.user!.id,before.user!.id);
+  assert.equal((await f.request('legal/export','GET',undefined,undefined,false,headers)).status,200);
+  assert.equal((await f.request('profile/imports','POST',consent,undefined,false,headers)).status,503);
+  await f.request('me','GET',undefined,undefined,false,{'oai-authenticated-user-id':'must-not-enroll'});assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM users').get()!.count,1);
+  f.env.RUNTIME_KIND='node';assert.equal((await (await f.request('me','GET',undefined,undefined,false,headers)).json() as {user:unknown}).user,null);
+ }finally{f.sqlite.close();}
+});
