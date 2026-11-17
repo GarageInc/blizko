@@ -1,7 +1,7 @@
 // Read-only HTTP SEO checks: no browser or search engine submission required.
 import assert from 'node:assert/strict';
 const origin=process.argv[2]||'http://127.0.0.1:5193';
-const canonical='https://blizko-garageinc.givinghotel8.chatgpt.site';
+const canonical=process.env.BLIZKO_QA_CANONICAL||'https://blizko-garageinc.givinghotel8.chatgpt.site';
 for(const category of ['plumbing','electrical','handyman']){
     const response=await fetch(`${origin}/services/${category}`);assert.equal(response.status,200);
     const html=await response.text();

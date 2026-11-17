@@ -1,7 +1,9 @@
+import {localQaConsent} from './http-qa.mjs';
 // Mutations are restricted to loopback; public production checks are read-only.
 import assert from 'node:assert/strict';
 const origin=process.argv[2]||'http://127.0.0.1:5195';if(!['localhost','127.0.0.1','[::1]'].includes(new URL(origin).hostname))throw new Error('Loopback required');
-async function api(path,method='GET',body,cookie){return fetch(`${origin}/api/${path}`,{method,headers:{Origin:origin,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});}
+const qaConsent=await localQaConsent(origin);
+async function api(path,method='GET',body,cookie){if(body&&((path==='tasks'&&method==='POST')||(path==='profile'&&method==='PATCH')||(path==='profile/publication'&&body.published===true)))body={...qaConsent,...body};return fetch(`${origin}/api/${path}`,{method,headers:{Origin:origin,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});}
 const login=await api('auth/demo','POST',{role:'pro'});assert.equal(login.status,200);const cookie=login.headers.get('set-cookie').split(';')[0],id=(await login.json()).user.id;
 assert.equal((await api('profile','PATCH',{name:'Private local QA',category:'plumbing',bio:'Private local runtime biography, not public.',priceFrom:837,lat:55.75,lng:37.61,area:'Private local area',available:true},cookie)).status,200);
 const value={published:true,name:'Local public QA',bio:'A locally created public profile for integration checks only.',city:'Тестоград',yearsExperience:3,photoUrl:null};

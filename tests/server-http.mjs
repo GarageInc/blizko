@@ -1,9 +1,12 @@
+import {localQaConsent} from './http-qa.mjs';
 // Optional integration smoke against an already-running local development Worker.
 // This creates one local QA task/profile/review. It never runs against a remote origin.
 import assert from "node:assert/strict";
 const origin = process.argv[2] ?? "http://localhost:5173";
 if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(origin).hostname)) throw new Error("Loopback development server required");
+const qaConsent=await localQaConsent(origin);
 async function api(path, { method = "GET", body, cookie } = {}) {
+    if(body&&((path==="tasks"&&method==="POST")||(path==="profile"&&method==="PATCH")))body={...qaConsent,...body};
     if(method === "POST" && (path === "tasks" || /^tasks\/[^/]+\/messages$/.test(path))) body={...body,clientId:body?.clientId||crypto.randomUUID()};
     const response = await fetch(`${origin}/api/${path}`, { method, headers: { Origin: origin, "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     const data = await response.json();
@@ -51,9 +54,10 @@ assert.equal((await api(`tasks/${taskId}`)).response.status, 404);
 assert.equal((await api("tasks")).data.tasks.some(task => task.id === taskId), false);
 assert.equal((await api("tasks?mine=true", { cookie: pro })).data.tasks.some(task => task.id === taskId), true);
 const post = (action, cookie, body = {}) => api(`tasks/${taskId}/${action}`, { method: "POST", cookie, body });
-const bid = await post("bids", pro, { message: "Local QA offer for this test", price: 100 });
+const bid = await post("bids", pro, { message: "Local QA offer for this test", price: 100, expectedTaskRevision:created.data.task.revision });
 assert.equal(bid.response.status, 201, JSON.stringify(bid.data));
-assert.equal((await post("select", customer, { bidId: bid.data.id })).response.status, 200);
+const shownBid=(await api(`tasks/${taskId}`,{cookie:customer})).data.bids.find(value=>value.id===bid.data.id);
+assert.equal((await post("select", customer, { bidId: bid.data.id,expectedBidRevision:shownBid.revision })).response.status, 200);
 assert.equal((await post("complete", customer)).response.status, 403);
 assert.equal((await post("messages", pro, { body: "Local private runtime QA message" })).response.status, 201);
 assert.equal((await api(`tasks/${taskId}`)).response.status, 404);
