@@ -14,12 +14,11 @@ export default function NeighborhoodInsights({ profile, lang, t, onJobs }: {
 }) {
     const d = discoveryWords[lang];
     const headingId = useId();
-    const key = `${profile.id}:${profile.lat}:${profile.lng}:${profile.category}`;
     const [attempt, setAttempt] = useState(0);
+    const key = `${profile.id}:${profile.lat}:${profile.lng}:${profile.category}:${profile.serviceRadiusKm}:${attempt}`;
     const [result, setResult] = useState<{ key: string; value: Neighborhood | null; error: boolean; } | null>(null);
     useEffect(() => {
         let stale = false;
-        setResult(null);
         api<{ neighborhood: Neighborhood | null; }>("/profile/neighborhood")
             .then(({ neighborhood }) => {
                 if (!stale) setResult({ key, value: neighborhood, error: false });

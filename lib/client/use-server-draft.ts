@@ -1,19 +1,23 @@
 "use client";
-import {useEffect,useRef,useState} from 'react';
+import {useLayoutEffect,useEffect,useRef,useState} from 'react';
 import {api,ApiError} from './api';
 
 // Drafts belong to the authenticated browser device. No private browser storage.
 export function useServerDraft(ownerId:string,context:string,value:Record<string,unknown>|null,restore:(value:Record<string,unknown>)=>void,preferMemory=false){
     const [status,setStatus]=useState<'loading'|'saved'|'saving'|'error'|'conflict'>('loading');
     const [attempt,setAttempt]=useState(0);
-    const current=useRef(value);current.current=value;
-    const restoreRef=useRef(restore);restoreRef.current=restore;
+    const scope=useRef({ownerId,context});
+    useLayoutEffect(()=>{scope.current={ownerId,context};},[ownerId,context]);
+    const current=useRef(value);
+    useLayoutEffect(()=>{current.current=value;},[value]);
+    const restoreRef=useRef(restore);
+    useLayoutEffect(()=>{restoreRef.current=restore;},[restore]);
     const controller=useRef<{flush:()=>void}|null>(null);
     useEffect(()=>{
         let active=true,ready=false,busy=false,blocked=false,revision=0,last='',timer:ReturnType<typeof setTimeout>|undefined;
         const path=`/drafts/${encodeURIComponent(context)}`;
         async function flush(){
-            if(!ready||busy||blocked)return;
+            if(!ready||busy||blocked||scope.current.ownerId!==ownerId||scope.current.context!==context)return;
             const payload=JSON.stringify(current.current);
             if(payload===last)return;
             busy=true;let succeeded=false;if(active)setStatus('saving');
@@ -24,6 +28,7 @@ export function useServerDraft(ownerId:string,context:string,value:Record<string
             finally{busy=false;if(succeeded&&!blocked&&JSON.stringify(current.current)!==last){if(active)timer=setTimeout(()=>void flush(),600);else void flush();}}
         }
         controller.current={flush:()=>{clearTimeout(timer);timer=setTimeout(()=>void flush(),600);}};
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset status for the new remote draft owner/context before the asynchronous read; stale responses are ignored.
         setStatus('loading');
         void api<{draft:Record<string,unknown>|null;revision:number}>(path,{headers:{'X-Draft-Owner':ownerId}}).then(result=>{
             if(!active)return;revision=result.revision;last=JSON.stringify(result.draft);

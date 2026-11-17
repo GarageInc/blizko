@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import { useEffect, useState } from "react";
 import type { AdminAccount, Profile } from "../lib/server/contracts";
 import type { Lang, Text } from "../lib/client/i18n";
@@ -29,6 +30,7 @@ export default function AdminDirectory({ lang, t, onAccessLost }: { lang: Lang; 
     const data = result?.key === key ? result.value : null;
     useEffect(() => {
         let stale = false;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset the external request status before fetching a new filter/page; stale responses are ignored.
         setLoading(true); setFailure("");
         const params = new URLSearchParams({ role, page: String(page) });
         if (search) params.set("q", search);
@@ -41,9 +43,10 @@ export default function AdminDirectory({ lang, t, onAccessLost }: { lang: Lang; 
             else setFailure(errorText(error.message, t));
         }).finally(() => { if (!stale) setLoading(false); });
         return () => { stale = true; };
-    }, [key, attempt, t, onAccessLost]);
+    }, [key, role, search, page, attempt, t, onAccessLost]);
     useEffect(() => {
         let stale = false;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear the previous account detail before requesting another account; stale responses are ignored.
         setDetail(null); setDetailError("");
         if (selected) api<Detail>(`/admin/users/${encodeURIComponent(selected)}`).then((value) => {
             if (!stale) setDetail(value);
@@ -85,7 +88,7 @@ export default function AdminDirectory({ lang, t, onAccessLost }: { lang: Lang; 
             {selected && <Modal title={w.open} closeLabel={t.close} onClose={() => setSelected(null)} wide>
                 {detailError ? <div className="error-banner" role="alert">{detailError}<button className="text-button" onClick={() => setDetailAttempt(detailAttempt + 1)}>{t.retry}</button></div> : !current ? <p role="status">{t.loading}</p> : <div className="admin-user-detail">
                     <h2>{current.user.name}</h2><p className="muted">{current.user.role === "pro" ? t.pro : t.customer}</p>
-                    {current.user.avatarUrl?.startsWith("https://") && <img className="avatar" src={current.user.avatarUrl} width={64} height={64} alt={current.user.name} referrerPolicy="no-referrer" />}
+                    {current.user.avatarUrl?.startsWith("https://") && <Image unoptimized className="avatar" src={current.user.avatarUrl} width={64} height={64} alt={current.user.name} referrerPolicy="no-referrer" />}
                     <h3>{w.account}</h3>
                     <dl><dt>ID</dt><dd><code>{current.user.id}</code></dd><dt>{w.created}</dt><dd>{date(current.user.createdAt)}</dd><dt>{w.providers}</dt><dd>{current.user.providers.join(", ") || "—"}</dd><dt>{w.email}</dt><dd>{current.user.googleEmail || "—"}</dd></dl>
                     {current.profile ? <>

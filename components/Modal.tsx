@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { createPortal } from "react-dom";
 import { visibleViewport } from "../lib/client/mobile-viewport";
@@ -42,7 +42,7 @@ export default function Modal({
         else onClose();
     };
     const closeRef = useRef(onClose);
-    closeRef.current = requestClose;
+    useLayoutEffect(() => { closeRef.current = requestClose; });
     useEffect(() => {
         const previous = document.activeElement as HTMLElement | null;
         const scroll = { left: window.scrollX, top: window.scrollY };

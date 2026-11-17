@@ -4,7 +4,9 @@ import { api } from "../lib/client/api";
 import type { Lang } from "../lib/client/i18n";
 
 type Location = { label: string; lat: number; lng: number };
-export default function CitySearch({ lang, onSelect, currentLabel }: {
+interface Props { lang: Lang; onSelect: (location: Location) => void; currentLabel?: string }
+export default function CitySearch(props: Props) { return <CitySearchSession key={props.lang} {...props}/>; }
+function CitySearchSession({ lang, onSelect, currentLabel }: {
     lang: Lang;
     onSelect: (location: Location) => void;
     currentLabel?: string;
@@ -40,14 +42,10 @@ export default function CitySearch({ lang, onSelect, currentLabel }: {
         return () => form.removeEventListener("change", readArea);
     }, [selected]);
     useEffect(() => { input.current?.setCustomValidity(unconfirmed ? w.confirm : ""); }, [unconfirmed, w.confirm]);
-    useEffect(() => {
+    useEffect(() => () => {
         request.current?.abort();
         generation.current++;
-        setBusy(false);
-        setLocations([]);
-        setError("");
-        return () => { request.current?.abort(); generation.current++; };
-    }, [lang]);
+    }, []);
 
     function stopSearch() {
         request.current?.abort();

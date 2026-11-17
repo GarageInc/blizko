@@ -7,18 +7,19 @@ import ts from 'typescript';
 export interface TestElement {type:unknown;props:Record<string,unknown>}
 export function componentHarness(path:string,modules:Record<string,unknown>,globals:Record<string,unknown>={}){
     const states:unknown[]=[],refs:{current:unknown}[]=[],effects:{deps:unknown[];cleanup?:()=>void}[]=[];
-    let stateIndex=0,refIndex=0,effectIndex=0;const pending:(()=>void)[]=[];
+    let stateIndex=0,refIndex=0,effectIndex=0;const pending:(()=>void)[]=[],layouts:(()=>void)[]=[];
     const react={
         useState(initial:unknown){const index=stateIndex++;if(!(index in states))states[index]=typeof initial==='function'?initial():initial;return [states[index],(value:unknown)=>{states[index]=typeof value==='function'?value(states[index]):value;}];},
         useRef(initial:unknown){return refs[refIndex++]??=( {current:initial});},
+        useLayoutEffect(fn:()=>void|(()=>void),deps:unknown[]){const index=effectIndex++,old=effects[index];if(!old||deps.some((value,i)=>!Object.is(value,old.deps[i])))layouts.push(()=>{old?.cleanup?.();effects[index]={deps,cleanup:fn()||undefined};});},
         useEffect(fn:()=>void|(()=>void),deps:unknown[]){const index=effectIndex++,old=effects[index];if(!old||deps.some((value,i)=>!Object.is(value,old.deps[i])))pending.push(()=>{old?.cleanup?.();effects[index]={deps,cleanup:fn()||undefined};});},
     };
     const jsx=(type:unknown,props:Record<string,unknown>)=>({type,props});
     const exports:Record<string,unknown>={};const code=ts.transpileModule(readFileSync(new URL(path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
     vm.runInNewContext(code,{exports,require:(name:string)=>name==='react'?react:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:modules[name],setTimeout,clearTimeout,...globals});
     return {
-        render<T>(props:T){stateIndex=refIndex=effectIndex=0;const tree=(exports.default as (props:T)=>TestElement)(props);pending.splice(0).forEach(run=>run());return tree;},
-        call(name:string,...args:unknown[]){stateIndex=refIndex=effectIndex=0;const value=(exports[name] as (...args:unknown[])=>unknown)(...args);pending.splice(0).forEach(run=>run());return value;},
+        render<T>(props:T){stateIndex=refIndex=effectIndex=0;const tree=(exports.default as (props:T)=>TestElement)(props);layouts.splice(0).forEach(run=>run());pending.splice(0).forEach(run=>run());return tree;},
+        call(name:string,...args:unknown[]){stateIndex=refIndex=effectIndex=0;const value=(exports[name] as (...args:unknown[])=>unknown)(...args);layouts.splice(0).forEach(run=>run());pending.splice(0).forEach(run=>run());return value;},
         unmount(){effects.forEach(effect=>effect.cleanup?.());},
     };
 }

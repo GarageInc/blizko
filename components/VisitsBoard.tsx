@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useEffect, useRef, useState } from "react";
 import type { Category, Profile, User } from "../lib/server/contracts";
 import type { Visit } from "../lib/server/visits";
 import type { Lang } from "../lib/client/i18n";
@@ -37,6 +37,10 @@ export default function VisitsBoard({ lang, user, profile, center, category = "a
     onJoin: (visit: Visit) => void;
 }) {
     const t = copy[lang];
+    const signedIn = Boolean(user);
+    const lat = center?.lat, lng = center?.lng;
+    const [now, setNow] = useState(0);
+    useEffect(() => { const tick = () => setNow(Date.now()); tick(); const timer = setInterval(tick, 30_000); return () => clearInterval(timer); }, []);
     const [mine, setMine] = useState(false), [visitId, setVisitId] = useState(initialVisitId || "");
     const [visits, setVisits] = useState<Visit[]>([]), [loading, setLoading] = useState(true);
     const [error, setError] = useState(""), [notice, setNotice] = useState("");
@@ -44,13 +48,16 @@ export default function VisitsBoard({ lang, user, profile, center, category = "a
     const [busy, setBusy] = useState(false), [cancelId, setCancelId] = useState<string | null>(null);
     const [ownProfile, setOwnProfile] = useState<Profile | null>(null), [profileLoading, setProfileLoading] = useState(false);
     const [timezone, setTimezone] = useState("");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Resolve browser timezone after hydration; server and first client output remain identical.
     useEffect(() => { setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone); }, []);
     const requestSequence = useRef(0);
     const viewer = user?.id || "guest";
-    const viewerRef = useRef(viewer); viewerRef.current = viewer;
+    const viewerRef = useRef(viewer);
+    useLayoutEffect(() => { viewerRef.current = viewer; }, [viewer, signedIn]);
     const [loadedKey, setLoadedKey] = useState("");
     const queryKey = JSON.stringify([viewer, mine, visitId, center?.lat, center?.lng, category]);
-    const queryRef = useRef(queryKey); queryRef.current = queryKey;
+    const queryRef = useRef(queryKey);
+    useLayoutEffect(() => { queryRef.current = queryKey; }, [queryKey]);
     const savedProfile = profile === undefined ? ownProfile : profile;
     const visible = loadedKey === queryKey ? visits : [];
     function errorLabel(code: string) {
@@ -69,7 +76,7 @@ export default function VisitsBoard({ lang, user, profile, center, category = "a
         if (visitId) params.set("visitId", visitId);
         if (mine) params.set("mine", "true");
         if (!mine && !visitId) {
-            if (center) { params.set("lat", String(center.lat)); params.set("lng", String(center.lng)); params.set("radiusKm", "30"); }
+            if (lat !== undefined && lng !== undefined) { params.set("lat", String(lat)); params.set("lng", String(lng)); params.set("radiusKm", "30"); }
             if (category !== "all") params.set("category", category);
         }
         try {
@@ -80,19 +87,24 @@ export default function VisitsBoard({ lang, user, profile, center, category = "a
         } finally {
             if (sequence === requestSequence.current && queryRef.current === queryKey) setLoading(false);
         }
-    }, [queryKey, mine, visitId, category, center?.lat, center?.lng]);
-    useEffect(() => { void load(); return () => { requestSequence.current++; }; }, [load]);
+    }, [queryKey, mine, visitId, category, lat, lng]);
+    const invalidateRequests = useCallback(() => { requestSequence.current++; }, []);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Begin remote visit loading and synchronously mark the request pending; stale request tokens are invalidated.
+    useEffect(() => { void load(); return invalidateRequests; }, [load, invalidateRequests]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Synchronize the externally supplied shared-link selection when browser navigation changes it.
     useEffect(() => { setVisitId(initialVisitId || ""); }, [initialVisitId]);
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Discard privileged UI state when the authenticated viewer changes; never show the prior account form.
         setEditing(false); setDirty(false); setCancelId(null); setNotice(""); setOwnProfile(null);
-        if (!user) setMine(false);
-    }, [viewer]);
+        if (!signedIn) setMine(false);
+    }, [viewer, signedIn]);
     useEffect(() => {
-        if (!user || profile !== undefined) return;
+        if (!signedIn || profile !== undefined) return;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Mark the external profile request pending before loading; cleanup rejects stale results.
         let stale = false; setProfileLoading(true);
         void api<{ profile: Profile | null }>("/profile").then(data => { if (!stale) setOwnProfile(data.profile); }).catch(() => {}).finally(() => { if (!stale) setProfileLoading(false); });
         return () => { stale = true; };
-    }, [viewer, profile === undefined]);
+    }, [viewer, signedIn, profile]);
     useEffect(() => {
         if (!dirty) return;
         const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -156,7 +168,7 @@ export default function VisitsBoard({ lang, user, profile, center, category = "a
         <p className="visits-help">{t.localTime} ({timezone}).</p>
         {loading && !visible.length ? <p className="visits-empty" role="status">{t.loading}</p> : !visible.length && !error ? <div className="visits-empty"><Icon name="pin" size={32} /><h3>{visitId ? t.unavailable : t.empty}</h3><p>{t.emptyNote}</p></div> : <div className="visits-grid">{visible.map(visit => {
             const own = Boolean(user && visit.proId === user.id), anonymous = !user || visit.anonymous;
-            const closed = visit.status === "cancelled" || Date.parse(visit.startsAt) <= Date.now();
+            const closed = visit.status === "cancelled" || Date.parse(visit.startsAt) <= now;
             return <article key={visit.id} className={`visit-card ${visitId === visit.id ? "visit-card-selected" : ""}`}>
                 <div className="visit-card-top"><span className="visit-service"><Icon name={visit.category} size={18} />{t[visit.category]}</span><button className="icon-button" onClick={() => void share(visit.id)} aria-label={t.share}><Icon name="send" size={18} /></button></div>
                 <h3>{date(visit.startsAt)}<span>— {date(visit.endsAt)}</span></h3><p className="visit-area"><Icon name="pin" size={15} />{anonymous ? t.area : visit.area}{visit.distanceKm !== undefined && <span> · {new Intl.NumberFormat(lang).format(visit.distanceKm)} km</span>}</p><p className="visit-pro">{own ? t.own : anonymous ? t.anonymous : visit.proName}</p>

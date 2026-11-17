@@ -19,9 +19,11 @@ export async function logoutCurrentDevice(){
     await post('/auth/logout');
     void localPushSubscription().then(subscription=>subscription?.unsubscribe()).catch(()=>{});
 }
-export default function NotificationSettings({user,lang}:{user:User;lang:Lang}){
+export default function NotificationSettings(props:{user:User;lang:Lang}){return <SettingsSession key={`${props.user.id}:${props.lang}`} {...props}/>;}
+function SettingsSession({user,lang}:{user:User;lang:Lang}){
     const w=words[lang];const [config,setConfig]=useState<{pushConfigured:boolean;publicKey:string|null;deviceSubscribed?:boolean}|null>(null);const [enabled,setEnabled]=useState(false),[supported,setSupported]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
-    useEffect(()=>{let alive=true;setConfig(null);setEnabled(false);const supports='serviceWorker'in navigator&&'PushManager'in window&&'Notification'in window;setSupported(supports);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Browser push capability is unavailable during SSR; keyed session starts with deterministic disabled controls.
+    useEffect(()=>{let alive=true;const supports='serviceWorker'in navigator&&'PushManager'in window&&'Notification'in window;setSupported(supports);
         void api<{pushConfigured:boolean;publicKey:string|null;deviceSubscribed:boolean}>('/notifications').then(async c=>{if(alive)setConfig(c);if(supports){try{const subscription=await localPushSubscription();if(alive)setEnabled(Boolean(subscription&&c.deviceSubscribed));}catch{if(alive)setEnabled(false);}}}).catch(()=>{if(alive)setError(w.error);});
         return()=>{alive=false;};},[user.id,lang,w.error]);
     async function toggle(){setBusy(true);setError('');try{

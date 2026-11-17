@@ -9,7 +9,6 @@ import {
 export function useAppRoute() {
     const [route, setRoute] = useState(defaultRoute);
     const ref = useRef(route);
-    ref.current = route;
     useEffect(() => {
         const read = () => {
             const next = parseRoute(location.search);
