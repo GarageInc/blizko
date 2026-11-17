@@ -270,7 +270,7 @@ export default function TaskBoard({
         try {
             await api(`/tasks/${encodeURIComponent(taskId)}/${path}`, {
                 method,
-                body: JSON.stringify(data),
+                body: JSON.stringify({...data as object,...(path==="bids"?{expectedTaskRevision:detail.task.revision}:{}),...(path==="select"?{expectedBidRevision:detail.bids.find(b=>b.id===(data as {bidId:string}).bidId)?.revision}:{})}),
             });
             if (selectedRef.current === taskId) await loadDetail(taskId);
             await load();

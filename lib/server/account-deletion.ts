@@ -13,6 +13,7 @@ export async function requestAccountDeletion(env:Cloudflare.Env,userId:string){
   db.prepare(`UPDATE users SET account_state='deleting' WHERE id=? AND account_state='active' AND ${guard}`).bind(userId,userId),
   ...hashes.map(a=>db.prepare(`INSERT OR IGNORE INTO deleted_identities(provider,subject_hash,created_at) SELECT ?,?,? WHERE ${guard}`).bind(a.provider,a.digest,now,userId)),
   db.prepare(`DELETE FROM sessions WHERE user_id=? AND ${guard}`).bind(userId,userId),
+  db.prepare(`UPDATE mobile_sessions SET revoked_at=COALESCE(revoked_at,?) WHERE user_id=? AND ${guard}`).bind(now,userId,userId),
   db.prepare(`DELETE FROM push_subscriptions WHERE user_id=? AND ${guard}`).bind(userId,userId),
   db.prepare(`UPDATE profiles SET hidden=1,available=0 WHERE id=? AND ${guard}`).bind(userId,userId),
   db.prepare(`UPDATE public_profiles SET published=0 WHERE pro_id=? AND ${guard}`).bind(userId,userId),
@@ -54,7 +55,7 @@ export async function processAccountDeletion(env:Cloudflare.Env,id:string,limit=
   ["DELETE FROM email_outbox WHERE subscription_id IN(SELECT id FROM email_subscriptions WHERE email IN(SELECT lower(email) FROM oauth_accounts WHERE user_id=? AND email_verified=1))",[u]],
   ["UPDATE email_subscriptions SET status='unsubscribed',email='deleted-'||id||'@example.invalid',advertising_consent=0,processing_consent=0,confirmation_hash=NULL,confirmation_expires_at=NULL,unsubscribe_ciphertext=NULL,unsubscribed_at=COALESCE(unsubscribed_at,?) WHERE email IN(SELECT lower(email) FROM oauth_accounts WHERE user_id=? AND email_verified=1)",[now,u]],
   ["DELETE FROM account_uploads WHERE user_id=? AND status='finished'",[u]],
-  ['DELETE FROM oauth_accounts WHERE user_id=?',[u]],['DELETE FROM sessions WHERE user_id=?',[u]],
+  ['DELETE FROM mobile_sessions WHERE user_id=?',[u]],['DELETE FROM mobile_auth_requests WHERE user_id=?',[u]],['DELETE FROM oauth_accounts WHERE user_id=?',[u]],['DELETE FROM sessions WHERE user_id=?',[u]],
   ["UPDATE users SET name='Удалённый аккаунт',avatar_url=NULL WHERE id=?",[u]],
  ];
  for(const [sql,args] of cleanup)statements.push(db.prepare(`${sql.replace(' WHERE ',' WHERE (')}) AND ${guard}`).bind(...args,id));

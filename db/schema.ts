@@ -145,3 +145,10 @@ export const accountUploads=sqliteTable("account_uploads",{
 export const portfolioPhotos=sqliteTable("portfolio_photos",{
  id:text("id").primaryKey(),proId:text("pro_id").notNull().references(()=>users.id),clientId:text("client_id").notNull(),objectKey:text("object_key").notNull(),mime:text("mime").notNull(),size:integer("size").notNull(),status:text("status").notNull().default("uploading"),consentId:text("consent_id").references(()=>consentReceipts.id),createdAt:text("created_at").notNull(),
 },t=>[uniqueIndex("portfolio_retry").on(t.proId,t.clientId),index("portfolio_owner").on(t.proId,t.status)]);
+
+export const mobileAuthRequests=sqliteTable("mobile_auth_requests",{
+ id:text("id").primaryKey(),provider:text("provider").notNull(),codeChallenge:text("code_challenge").notNull(),redirectUri:text("redirect_uri").notNull(),state:text("state").notNull(),userId:text("user_id").references(()=>users.id),codeHash:text("code_hash").unique(),codeExpiresAt:text("code_expires_at"),consumedAt:text("consumed_at"),createdAt:text("created_at").notNull(),expiresAt:text("expires_at").notNull(),
+},t=>[index("mobile_request_expiry").on(t.expiresAt)]);
+export const mobileSessions=sqliteTable("mobile_sessions",{
+ id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>users.id),familyId:text("family_id").notNull(),accessHash:text("access_hash").notNull().unique(),refreshHash:text("refresh_hash").notNull().unique(),expiresAt:text("expires_at").notNull(),refreshExpiresAt:text("refresh_expires_at").notNull(),revokedAt:text("revoked_at"),createdAt:text("created_at").notNull(),
+},t=>[index("mobile_session_user").on(t.userId),index("mobile_session_family").on(t.familyId),index("mobile_session_expiry").on(t.refreshExpiresAt)]);

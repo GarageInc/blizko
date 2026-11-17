@@ -11,8 +11,8 @@ for(const identical of [false,true])test(`concurrent chat retry ${identical?'kee
  const original=f.db.prepare.bind(f.db);let arrived=0;let release!:()=>void;const barrier=new Promise<void>(r=>release=r);
  f.db.prepare=(sql:string)=>{const wrap=(statement:D1PreparedStatement):D1PreparedStatement=>new Proxy(statement,{get(target,key){if(key==='bind')return (...values:unknown[])=>wrap(target.bind(...values));if(key==='first')return async()=>{const row=await target.first();if(sql.startsWith('SELECT id,task_id AS taskId,thread_pro_id AS proId FROM messages WHERE sender_id=')){if(++arrived===2)release();await barrier;}return row;};return Reflect.get(target,key);}});return wrap(original(sql));};
  const responses=await Promise.all(['First message',identical?'First message':'Different message'].map(body=>f.request(`chats/${t.id}/${p.user.id}/messages`,'POST',{body,clientId:'same-operation-id'},p.cookie)));
- assert.equal(responses[0].status,201);assert.equal(responses[1].status,identical?200:409);
- if(!identical)assert.equal(((await responses[1].json()) as {error:{code:string}}).error.code,'IDEMPOTENCY_CONFLICT');
+ assert.deepEqual(responses.map(response=>response.status).sort(),identical?[200,201]:[201,409]);
+ if(!identical)assert.equal(((await responses.find(response=>response.status===409)!.json()) as {error:{code:string}}).error.code,'IDEMPOTENCY_CONFLICT');
  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM messages WHERE kind='text'").get()!.n,1);
  }finally{f.sqlite.close();}
 });

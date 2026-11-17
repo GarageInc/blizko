@@ -16,6 +16,8 @@ export async function runMaintenance(env:Cloudflare.Env){
     await db.prepare('DELETE FROM notification_outbox WHERE read_at IS NOT NULL AND created_at<?').bind(new Date(Date.now()-90*86400_000).toISOString()).run();
     await db.prepare("DELETE FROM user_drafts WHERE updated_at<?").bind(new Date(Date.now()-7*86400_000).toISOString()).run();
     const now=new Date().toISOString();
+    await db.prepare("DELETE FROM mobile_auth_requests WHERE expires_at<=?").bind(now).run();
+    await db.prepare("DELETE FROM mobile_sessions WHERE refresh_expires_at<=?").bind(now).run();
     await db.prepare('DELETE FROM profile_imports WHERE expires_at<=?').bind(now).run();
     await db.prepare("UPDATE public_profiles SET published=0 WHERE publication_consent_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM consent_receipts c WHERE c.id=public_profiles.publication_consent_id AND c.revoked_at IS NULL AND c.expires_at>?)").bind(now).run();
     await db.prepare("UPDATE email_outbox SET status='cancelled',lease_until=NULL WHERE status IN ('queued','sending') AND subscription_id IN (SELECT id FROM email_subscriptions WHERE status='pending' AND confirmation_expires_at<=?)").bind(now).run();

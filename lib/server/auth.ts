@@ -1,3 +1,4 @@
+import {mobileUser,mobileOAuthRequest,completeMobileOAuth,mobileOAuthError} from "./mobile-auth.ts";
 import {legalReadiness} from "./legal.ts";
 import type { AuthProvider, User } from "./contracts.ts";
 import { ApiError, cookie, database, hash, isLocalDevelopment, randomToken, readCookie } from "./core.ts";
@@ -21,6 +22,7 @@ export function providers(env: Cloudflare.Env, request: Request, development: bo
     });
 }
 export async function currentUser(request: Request, env: Cloudflare.Env, development: boolean): Promise<User | null> {
+    if(request.headers.has("authorization"))return mobileUser(request,env);
     const db = database(env);
     const token = readCookie(request, "blizko_session");
     if (token) {
@@ -55,6 +57,7 @@ export async function upsertIdentity(db: D1Database, provider: string, subject: 
     if(!user)throw new ApiError("ACCOUNT_DELETED",403);return user;
 }
 export async function isAdminSession(request: Request, env: Cloudflare.Env, user: User | null) {
+    if(request.headers.has("authorization"))return false;
     const email = env.ADMIN_GOOGLE_EMAIL?.trim().toLowerCase();
     const token = readCookie(request, "blizko_session");
     if (!user || !email || !token) return false;
@@ -87,6 +90,7 @@ function providerId(value: string): ProviderId {
 }
 export async function handleOAuth(request: Request, env: Cloudflare.Env, development: boolean): Promise<Response> {
     const url = new URL(request.url); const parts = url.pathname.split("/").filter(Boolean);
+    let mobileId:string|null=null;
     let returnTo = parts[1] === "google" && url.searchParams.get("returnTo") === "/admin" ? "/admin" : "/";
     try {
         const provider = providerId(parts[1] ?? ""); const action = parts[2]; const config = configs[provider];
@@ -96,6 +100,8 @@ export async function handleOAuth(request: Request, env: Cloudflare.Env, develop
         if (origin !== url.origin) throw new ApiError("INVALID_AUTH_ORIGIN", 400);
         const redirectUri = `${origin}/auth/${provider}/callback`;
         if (action === "start") {
+            if(url.searchParams.has('mobileRequest')){mobileId=(await mobileOAuthRequest(env,url.searchParams.get('mobileRequest')!,provider)).id;returnTo=`mobile:${mobileId}`;}
+
             const state = randomToken(); const browser = randomToken(); const verifier = randomToken();
             await db.batch([
                 db.prepare("DELETE FROM oauth_states WHERE expires_at<=?").bind(new Date().toISOString()),
@@ -111,6 +117,7 @@ export async function handleOAuth(request: Request, env: Cloudflare.Env, develop
         if (!state || !browser) throw new ApiError("OAUTH_STATE_INVALID", 400);
         const saved = await db.prepare("DELETE FROM oauth_states WHERE state_hash=? AND browser_hash=? AND provider=? AND expires_at>? RETURNING verifier,return_to AS returnTo").bind(await hash(state), await hash(browser), provider, new Date().toISOString()).first<{ verifier: string; returnTo: string }>();
         if (!saved) throw new ApiError("OAUTH_STATE_INVALID", 400);
+        if(/^mobile:[\w-]{1,128}$/.test(saved.returnTo)){mobileId=saved.returnTo.slice(7);await mobileOAuthRequest(env,mobileId,provider);}
         returnTo = saved.returnTo === "/admin" && provider === "google" ? "/admin" : "/";
         const code = url.searchParams.get("code");
         if (!code || url.searchParams.has("error")) throw new ApiError("OAUTH_CANCELLED", 400);
@@ -141,6 +148,7 @@ export async function handleOAuth(request: Request, env: Cloudflare.Env, develop
         const user = await upsertIdentity(db, provider, String(subject), (typeof displayName === "string" && displayName ? displayName : config.name).slice(0, 100), typeof avatar === "string" && avatar.startsWith("https://") ? avatar : null);
         const verifiedEmail = provider === "google" && profile.email_verified === true && typeof profile.email === "string" && profile.email.length <= 254 ? profile.email.trim().toLowerCase() : null;
         if (provider === "google") await db.prepare("UPDATE oauth_accounts SET email=?,email_verified=? WHERE user_id=? AND provider='google' AND subject=?").bind(verifiedEmail, verifiedEmail ? 1 : 0, user.id, String(subject)).run();
+        if(mobileId)return new Response(null,{status:302,headers:{Location:await completeMobileOAuth(env,mobileId,provider,user),'Cache-Control':'no-store','Set-Cookie':cookie(request,'blizko_oauth','',0)}});
         const responseHeaders = new Headers({ Location: returnTo, "Cache-Control": "no-store" });
         responseHeaders.append("Set-Cookie", await createSession(request, db, user.id, { provider, verifiedEmail })); responseHeaders.append("Set-Cookie", cookie(request, "blizko_oauth", "", 0));
         return new Response(null, { status: 302, headers: responseHeaders });
@@ -148,6 +156,8 @@ export async function handleOAuth(request: Request, env: Cloudflare.Env, develop
         const code = error instanceof ApiError ? error.code : "OAUTH_PROVIDER_FAILED";
         const status = error instanceof ApiError ? error.status : 502;
         if (status >= 500) console.error(JSON.stringify({ operation: "oauth", requestId: crypto.randomUUID(), status, code }));
-        return new Response(null, { status: 302, headers: { Location: `${returnTo}?authError=${encodeURIComponent(code)}`, "Cache-Control": "no-store", "Set-Cookie": cookie(request, "blizko_oauth", "", 0) } });
+        let location=`${returnTo.startsWith('mobile:')?'/':returnTo}?authError=${encodeURIComponent(code)}`;
+        if(mobileId)try{location=await mobileOAuthError(env,mobileId,parts[1],code);}catch{/* Invalid/consumed requests never choose an untrusted redirect. */}
+        return new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "no-store", "Set-Cookie": cookie(request, "blizko_oauth", "", 0) } });
     }
 }
