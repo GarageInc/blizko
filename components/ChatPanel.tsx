@@ -68,7 +68,7 @@ function ChatSession({ lang, user, taskId, proId, onChanged, onDraftChange, draf
     changed.current = onChanged;
     const lastRead = useRef<string | null>(null);
     const reading = useRef(false);
-    const serverDraft=useServerDraft(`chat:${taskId}:${proId}`,body||uploads.length||pendingSend.current||Object.keys(quoteDraft).length||pendingQuote.current?{
+    const serverDraft=useServerDraft(user.id,`chat:${taskId}:${proId}`,body||uploads.length||pendingSend.current||Object.keys(quoteDraft).length||pendingQuote.current?{
         body,uploads:uploads.filter(u=>u.state==='ready'&&u.attachment).map(u=>({key:u.key,attachment:u.attachment,name:u.file.name,type:u.file.type})),pendingSend:pendingSend.current,quote:quoteDraft,pendingQuote:pendingQuote.current
     }:null,value=>{
         if(typeof value.body==='string')setBody(value.body.slice(0,4000));

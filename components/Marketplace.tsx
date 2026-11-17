@@ -61,6 +61,7 @@ const LocalMap = dynamic(() => import("./LocalMap"), {
         </div>
     ),
 });
+const EMPTY_WORKS: WorkPoint[] = [];
 const categories = ["plumbing", "electrical", "handyman"] as const;
 const districts = [
     {
@@ -223,10 +224,11 @@ export default function Marketplace() {
     const sort = route.sort;
     const setSort = (sort: string) =>
         navigate({ sort: sort as typeof route.sort });
-    const center: [number, number] =
+    const center = useMemo<[number, number]>(() =>
         route.lat !== null && route.lng !== null
             ? [route.lat, route.lng]
-            : districts[route.district]?.center || defaultCenter;
+            : districts[route.district]?.center || defaultCenter,
+        [route.lat, route.lng, route.district]);
     const setCenter = (point: [number, number]) => {
         locationGate.current.invalidate();
         navigate({ lat: point[0], lng: point[1], areaLabel: "" }, true);
@@ -403,7 +405,7 @@ export default function Marketplace() {
     }, [modal]);
     const exampleMode = shouldShowExampleCatalog({ loaded: examplesLoaded, failed: Boolean(loadError), realCount: profiles.length, enabled: examplesEnabled });
     const exampleCatalog = useMemo(() => createExampleCatalog(center, lang, exampleSeed), [center[0], center[1], lang, exampleSeed]);
-    const catalogProfiles = exampleMode ? exampleCatalog.map((entry) => entry.profile) : profiles;
+    const catalogProfiles = useMemo(() => exampleMode ? exampleCatalog.map((entry) => entry.profile) : profiles, [exampleMode, exampleCatalog, profiles]);
     const selectedExample = exampleMode ? exampleCatalog.find((entry) => entry.profile.id === selected) : undefined;
     const shown = useMemo(() => {
         const source = catalogProfiles.map((p) =>
@@ -442,9 +444,14 @@ export default function Marketplace() {
         onlyAvailable,
         onlyVerified,
         center,
+        route.radiusKm,
         me.user,
         sort,
     ]);
+    const mapWorks = useMemo(() => selectedExample ? selectedExample.works
+        : exampleMode ? exampleCatalog.flatMap(entry => entry.works)
+        : me.user && shown.some(profile => profile.id === selected) ? works : EMPTY_WORKS,
+        [selectedExample, exampleMode, exampleCatalog, me.user, shown, selected, works]);
     const allProfiles = catalogProfiles.map((p) =>
         visibleProfile(p, Boolean(me.user), lang),
     );
@@ -1378,12 +1385,7 @@ export default function Marketplace() {
                                     t={t}
                                     exampleMode={exampleMode}
                                     lang={lang}
-                                    works={
-                                        selectedExample ? selectedExample.works : exampleMode ? exampleCatalog.flatMap((entry) => entry.works) : me.user &&
-                                        shown.some((p) => p.id === selected)
-                                            ? works
-                                            : []
-                                    }
+                                    works={mapWorks}
 
                                 />
                                 {mapPoint && <button className="search-here-button" onClick={()=>{navigate({lat:mapPoint.lat,lng:mapPoint.lng,district:-1,areaLabel:""},true);setMapPoint(null);}}>{words.here} · {route.radiusKm} km</button>}

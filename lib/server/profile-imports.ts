@@ -13,11 +13,22 @@ export async function handleProfileImports(request:Request,env:Cloudflare.Env,us
     if(id&&apply){
         if(input.reviewed!==true)throw new ApiError('REVIEW_REQUIRED');
         const own=await db.prepare('SELECT id FROM profiles WHERE id=?').bind(user.id).first();if(!own)throw new ApiError('PROFILE_REQUIRED',409);
-        const draft=await db.prepare("SELECT payload FROM profile_imports WHERE id=? AND user_id=? AND status='draft' AND expires_at>?").bind(id,user.id,new Date().toISOString()).first<{payload:string}>();if(!draft)throw new ApiError('NOT_FOUND',404);
-        const value=JSON.parse(draft.payload) as {name:string;bio:string;city:string;cityKey:string;yearsExperience:number|null};
-        const result=await db.prepare(`INSERT INTO public_profiles(pro_id,published,name,bio,city,city_key,years_experience,updated_at) VALUES(?,0,?,?,?,?,?,?) ON CONFLICT(pro_id) DO UPDATE SET name=excluded.name,bio=excluded.bio,city=excluded.city,city_key=excluded.city_key,years_experience=excluded.years_experience,updated_at=excluded.updated_at WHERE public_profiles.published=0`).bind(user.id,value.name,value.bio,value.city,value.cityKey,value.yearsExperience,new Date().toISOString()).run();
-        if(!result.meta.changes)throw new ApiError('WITHDRAW_PUBLICATION_FIRST',409);
-        await db.prepare("UPDATE profile_imports SET status='applied',payload='{}',source_url=NULL WHERE id=? AND user_id=?").bind(id,user.id).run();return json({ok:true,published:false});
+        // Read the payload inside the write transaction, not into a JS snapshot
+        // that could survive deletion or consent withdrawal while awaiting I/O.
+        const result=await db.batch([
+            db.prepare(`INSERT INTO public_profiles(pro_id,published,name,bio,city,city_key,years_experience,updated_at)
+                SELECT i.user_id,0,json_extract(i.payload,'$.name'),json_extract(i.payload,'$.bio'),json_extract(i.payload,'$.city'),json_extract(i.payload,'$.cityKey'),json_extract(i.payload,'$.yearsExperience'),?
+                FROM profile_imports i JOIN consent_receipts c ON c.id=i.consent_id AND c.user_id=i.user_id AND c.purpose='import'
+                WHERE i.id=? AND i.user_id=? AND i.status='draft' AND i.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now') AND c.revoked_at IS NULL AND c.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now') AND EXISTS(SELECT 1 FROM profiles p WHERE p.id=i.user_id)
+                ON CONFLICT(pro_id) DO UPDATE SET name=excluded.name,bio=excluded.bio,city=excluded.city,city_key=excluded.city_key,years_experience=excluded.years_experience,updated_at=excluded.updated_at WHERE public_profiles.published=0`).bind(new Date().toISOString(),id,user.id),
+            db.prepare("UPDATE profile_imports SET status='applied',payload='{}',source_url=NULL WHERE id=? AND user_id=? AND status='draft' AND changes()>0").bind(id,user.id),
+        ]);
+        if(!result[0].meta.changes){
+            const published=await db.prepare('SELECT published FROM public_profiles WHERE pro_id=?').bind(user.id).first<{published:number}>();
+            if(published?.published)throw new ApiError('WITHDRAW_PUBLICATION_FIRST',409);
+            throw new ApiError('NOT_FOUND',404);
+        }
+        return json({ok:true,published:false});
     }
     if(id)throw new ApiError('NOT_FOUND',404);
     requireConsent(input,config,'processing');requireConsent(input,config,'import');

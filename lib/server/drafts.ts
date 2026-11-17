@@ -4,6 +4,8 @@ import {browserDevice} from './device.ts';
 export async function handleDrafts(request:Request,env:Cloudflare.Env,user:User|null,path:string):Promise<Response|null>{
     if(!path.startsWith('drafts/'))return null;
     if(!user)throw new ApiError('AUTH_REQUIRED',401);
+    const owner=request.headers.get('X-Draft-Owner');
+    if((request.method==='POST'||owner!==null)&&owner!==user.id)throw new ApiError('DRAFT_OWNER_CHANGED',409);
     let context:string;try{context=decodeURIComponent(path.slice(7));}catch{throw new ApiError('INVALID_INPUT');}if(!/^(task:new|profile:own|chat:[\w-]{1,128}:[\w-]{1,128}|task:[\w-]{1,128})$/.test(context))throw new ApiError('INVALID_INPUT');
     const device=await browserDevice(request),db=env.DB!;const id=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([user.id,device.hash,context])));const key=Array.from(new Uint8Array(id),v=>v.toString(16).padStart(2,'0')).join('');
     if(request.method==='GET'){

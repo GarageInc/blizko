@@ -24,14 +24,20 @@ export async function dispatchEmailBatch(env,{kind='confirmation',campaignId=nul
     const legal=requireLegalReady(env),db=env.DB,now=new Date().toISOString();let sent=0,cancelled=0,uncertain=0;
     // A previous process may have delivered before crashing. Never retry ambiguous SMTP outcomes automatically.
     await db.prepare("UPDATE email_outbox SET status='uncertain',lease_until=NULL WHERE status='sending' AND lease_until<?").bind(now).run();
-    const rows=(await db.prepare("SELECT id FROM email_outbox WHERE status='queued' AND kind=? AND (? IS NULL OR campaign_id=?) ORDER BY created_at,id LIMIT ?").bind(kind,campaignId,campaignId,Math.min(100,limit)).all()).results;
+    // Preparation creates recipient rows before making the campaign ready. Do
+    // not claim (and cancel) those rows while its audience is still being built.
+    const rows=(await db.prepare("SELECT id FROM email_outbox WHERE status='queued' AND kind=? AND (? IS NULL OR campaign_id=?) AND (kind='confirmation' OR EXISTS(SELECT 1 FROM email_campaigns c WHERE c.id=email_outbox.campaign_id AND c.status='queued')) ORDER BY created_at,id LIMIT ?").bind(kind,campaignId,campaignId,Math.min(100,limit)).all()).results;
     for(const candidate of rows){
         const lease=new Date(Date.now()+60000).toISOString();
         const claim=await db.prepare("UPDATE email_outbox SET status='sending',lease_until=?,attempts=attempts+1 WHERE id=? AND status='queued' AND attempts<3").bind(lease,candidate.id).run();if(!claim.meta.changes)continue;
-        const row=await db.prepare(`SELECT o.subject,o.body,s.email FROM email_outbox o JOIN email_subscriptions s ON s.id=o.subscription_id WHERE o.id=? AND o.status='sending' AND o.lease_until=? AND s.policy_version=? AND s.advertising_consent=1 AND s.processing_consent=1 AND ((o.kind='confirmation' AND s.status='pending' AND s.confirmation_expires_at>?) OR (o.kind='campaign' AND s.status='active' AND s.confirmed_at IS NOT NULL AND o.campaign_id=? AND EXISTS(SELECT 1 FROM email_campaigns c WHERE c.id=o.campaign_id AND c.status='queued')))` ).bind(candidate.id,lease,legal.policyVersion,new Date().toISOString(),campaignId).first();
-        if(!row){await db.prepare("UPDATE email_outbox SET status='cancelled',lease_until=NULL WHERE id=? AND lease_until=?").bind(candidate.id,lease).run();cancelled++;continue;}
         try{
-            const text=await decryptEmailBody(env,row.body);
+            const prepared=await db.prepare("SELECT body FROM email_outbox WHERE id=? AND status='sending' AND lease_until=?").bind(candidate.id,lease).first();
+            if(!prepared){cancelled++;continue;}
+            const text=await decryptEmailBody(env,prepared.body);
+            // Decryption can yield. Read consent and cancellation again AFTER
+            // it, with no awaited work between this final check and SMTP handoff.
+            const row=await db.prepare(`SELECT o.subject,s.email FROM email_outbox o JOIN email_subscriptions s ON s.id=o.subscription_id WHERE o.id=? AND o.status='sending' AND o.lease_until=? AND o.lease_until>? AND s.policy_version=? AND s.advertising_consent=1 AND s.processing_consent=1 AND ((o.kind='confirmation' AND s.status='pending' AND s.confirmation_expires_at>?) OR (o.kind='campaign' AND s.status='active' AND s.confirmed_at IS NOT NULL AND o.campaign_id=? AND EXISTS(SELECT 1 FROM email_campaigns c WHERE c.id=o.campaign_id AND c.status='queued')))` ).bind(candidate.id,lease,new Date().toISOString(),legal.policyVersion,new Date().toISOString(),campaignId).first();
+            if(!row){await db.prepare("UPDATE email_outbox SET status='cancelled',lease_until=NULL WHERE id=? AND status='sending' AND lease_until=?").bind(candidate.id,lease).run();cancelled++;continue;}
             await sendMail({from:env.SMTP_FROM,to:row.email,subject:row.subject,text,messageId:`<${candidate.id}@${new URL(legal.origin).hostname}>`,disableFileAccess:true,disableUrlAccess:true});
             await db.prepare("UPDATE email_outbox SET status='sent',sent_at=?,lease_until=NULL WHERE id=? AND status='sending' AND lease_until=?").bind(new Date().toISOString(),candidate.id,lease).run();sent++;
         }catch{await db.prepare("UPDATE email_outbox SET status='uncertain',lease_until=NULL WHERE id=? AND lease_until=?").bind(candidate.id,lease).run();uncertain++;}

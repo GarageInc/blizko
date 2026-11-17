@@ -1,0 +1,1 @@
+ALTER TABLE `task_photos` ADD `deletion_state` text DEFAULT 'active' NOT NULL;

@@ -84,6 +84,7 @@ export const notificationOutbox = sqliteTable("notification_outbox", {
     id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>users.id),taskId:text("task_id").references(()=>tasks.id),kind:text("kind").notNull(),createdAt:text("created_at").notNull(),deliveredAt:text("delivered_at"),attempts:integer("attempts").notNull().default(0),nextAttemptAt:text("next_attempt_at"),readAt:text("read_at"),leaseUntil:text("lease_until"),
 },t=>[index("notification_pending").on(t.deliveredAt,t.nextAttemptAt),index("notification_user").on(t.userId,t.createdAt)]);
 export const taskPhotos = sqliteTable("task_photos", {
+    deletionState:text("deletion_state").notNull().default("active"),
     id:text("id").primaryKey(),taskId:text("task_id").notNull().references(()=>tasks.id),uploaderId:text("uploader_id").notNull().references(()=>users.id),objectKey:text("object_key").notNull(),name:text("name").notNull(),mime:text("mime").notNull(),size:integer("size").notNull(),createdAt:text("created_at").notNull(),clientId:text("client_id"),requestHash:text("request_hash"),
 },t=>[uniqueIndex("task_photo_retry").on(t.uploaderId,t.clientId),index("task_photo_task").on(t.taskId)]);
 

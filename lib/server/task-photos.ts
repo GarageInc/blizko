@@ -1,6 +1,6 @@
 import { ApiError, hash, json, textField } from './core.ts';
 import type { User } from './contracts.ts';
-interface Photo {id:string;taskId:string;uploaderId:string;objectKey:string;name:string;mime:string;size:number;clientId:string|null}
+interface Photo {id:string;taskId:string;uploaderId:string;objectKey:string;name:string;mime:string;size:number;clientId:string|null;deletionState:'active'|'pending'|'deleted'}
 async function permission(db:D1Database,taskId:string,user:User|null){
     if(!user)throw new ApiError('AUTH_REQUIRED',401);
     const task=await db.prepare('SELECT customer_id AS customerId,pro_id AS proId,invited_pro_id AS invitedProId,category,status FROM tasks WHERE id=? AND hidden=0').bind(taskId).first<{customerId:string;proId:string|null;invitedProId:string|null;category:string;status:string}>();
@@ -27,24 +27,54 @@ export async function handleTaskPhotos(request:Request,env:Cloudflare.Env,user:U
     const db=env.DB!;const method=request.method;
     if(match){
         const taskId=match[1];const access=await permission(db,taskId,user);
-        if(method==='GET'){const photos=(await db.prepare('SELECT id,name,mime,size FROM task_photos WHERE task_id=? ORDER BY created_at,id LIMIT 6').bind(taskId).all<{id:string;name:string;mime:string;size:number}>()).results;return json({photos:photos.map(result),canUpload:access.canUpload});}
+        if(method==='GET'){const photos=(await db.prepare("SELECT id,name,mime,size FROM task_photos WHERE task_id=? AND deletion_state<>'deleted' ORDER BY created_at,id LIMIT 6").bind(taskId).all<{id:string;name:string;mime:string;size:number}>()).results;return json({photos:photos.map(result),canUpload:access.canUpload});}
         if(method!=='POST')throw new ApiError('NOT_FOUND',404);if(!access.canUpload)throw new ApiError('FORBIDDEN',403);if(!env.BUCKET)throw new ApiError('STORAGE_UNAVAILABLE',503);
         const clientId=textField(request.headers.get('x-client-id'),100);if(!/^[\w-]{8,100}$/.test(clientId))throw new ApiError('INVALID_INPUT');
         const file=await readPhoto(request);const digest=await crypto.subtle.digest('SHA-256',file.bytes);const checksum=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
-        const id=await hash(JSON.stringify([user!.id,clientId,taskId,file.name,file.mime,checksum]));const existing=await db.prepare('SELECT id,task_id AS taskId,name,mime,size FROM task_photos WHERE uploader_id=? AND client_id=?').bind(user!.id,clientId).first<{id:string;taskId:string;name:string;mime:string;size:number}>();
-        if(existing){if(existing.id!==id||existing.taskId!==taskId||existing.mime!==file.mime||existing.name!==file.name)throw new ApiError('IDEMPOTENCY_CONFLICT',409);const {taskId:_,...photo}=existing;if(!await env.BUCKET.get(`task-photo/${id}`))await env.BUCKET.put(`task-photo/${id}`,file.bytes,{httpMetadata:{contentType:file.mime}});return json({photo:result(photo)});}
+        const id=await hash(JSON.stringify([user!.id,clientId,taskId,file.name,file.mime,checksum]));const existing=await db.prepare('SELECT id,task_id AS taskId,name,mime,size,deletion_state AS deletionState FROM task_photos WHERE uploader_id=? AND client_id=?').bind(user!.id,clientId).first<{id:string;taskId:string;name:string;mime:string;size:number;deletionState:string}>();
+        if(existing){if(existing.deletionState!=='active')throw new ApiError('IDEMPOTENCY_CONFLICT',409);if(existing.id!==id||existing.taskId!==taskId||existing.mime!==file.mime||existing.name!==file.name)throw new ApiError('IDEMPOTENCY_CONFLICT',409);const {taskId:_,deletionState:__,...photo}=existing;if(!await env.BUCKET.get(`task-photo/${id}`)){
+                await env.BUCKET.put(`task-photo/${id}`,file.bytes,{httpMetadata:{contentType:file.mime}});
+                // A repair can outlive deletion. Tombstones prevent key reuse, so
+                // remove any object restored after deletion reserved this identity.
+                const live=await db.prepare("SELECT id FROM task_photos WHERE id=? AND deletion_state='active'").bind(id).first();
+                if(!live){await env.BUCKET.delete(`task-photo/${id}`);throw new ApiError('IDEMPOTENCY_CONFLICT',409);}
+            }return json({photo:result(photo)});}
         const objectKey=`task-photo/${id}`;const now=new Date().toISOString();
         // Stable object identity makes repeated puts safe; only committed metadata is listed.
         await env.BUCKET.put(objectKey,file.bytes,{httpMetadata:{contentType:file.mime}});
         let inserted:D1Result;
-        try { inserted=await db.prepare(`INSERT INTO task_photos(id,task_id,uploader_id,object_key,name,mime,size,created_at,client_id) SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM task_photos WHERE task_id=?)<6 AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND customer_id=? AND status='open' AND hidden=0) AND COALESCE((SELECT SUM(size) FROM task_photos WHERE uploader_id=? AND created_at>=?),0)+?<=83886080 ON CONFLICT(uploader_id,client_id) DO NOTHING`).bind(id,taskId,user!.id,objectKey,file.name,file.mime,file.size,now,clientId,taskId,taskId,user!.id,user!.id,`${now.slice(0,10)}T00:00:00.000Z`,file.size).run(); }
+        try { inserted=await db.prepare(`INSERT INTO task_photos(id,task_id,uploader_id,object_key,name,mime,size,created_at,client_id) SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM task_photos WHERE task_id=? AND deletion_state<>'deleted')<6 AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND customer_id=? AND status='open' AND hidden=0) AND COALESCE((SELECT SUM(size) FROM task_photos WHERE uploader_id=? AND created_at>=? AND deletion_state<>'deleted'),0)+?<=83886080 ON CONFLICT(uploader_id,client_id) DO NOTHING`).bind(id,taskId,user!.id,objectKey,file.name,file.mime,file.size,now,clientId,taskId,taskId,user!.id,user!.id,`${now.slice(0,10)}T00:00:00.000Z`,file.size).run(); }
         catch(error){const committed=await db.prepare('SELECT id FROM task_photos WHERE id=?').bind(id).first().catch(()=>({id}));if(!committed)await env.BUCKET.delete(objectKey);throw error;}
-        if(!inserted.meta.changes){const retry=await db.prepare('SELECT id FROM task_photos WHERE uploader_id=? AND client_id=?').bind(user!.id,clientId).first<{id:string}>();if(retry?.id===id)return json({photo:result({id,...file,bytes:undefined} as {id:string;name:string;mime:string;size:number})});await env.BUCKET.delete(objectKey);throw new ApiError(retry?'IDEMPOTENCY_CONFLICT':'PHOTO_LIMIT',409);}
+        if(!inserted.meta.changes){const retry=await db.prepare('SELECT id,deletion_state AS deletionState FROM task_photos WHERE uploader_id=? AND client_id=?').bind(user!.id,clientId).first<{id:string;deletionState:string}>();if(retry?.id===id){if(retry.deletionState!=='active'){await env.BUCKET.delete(objectKey);throw new ApiError('IDEMPOTENCY_CONFLICT',409);}return json({photo:result({id,...file,bytes:undefined} as {id:string;name:string;mime:string;size:number})});}await env.BUCKET.delete(objectKey);throw new ApiError(retry?'IDEMPOTENCY_CONFLICT':'PHOTO_LIMIT',409);}
         return json({photo:result({id,name:file.name,mime:file.mime,size:file.size})},201);
     }
-    const photo=await db.prepare('SELECT id,task_id AS taskId,uploader_id AS uploaderId,object_key AS objectKey,name,mime,size FROM task_photos WHERE id=?').bind(fileMatch![1]).first<Photo>();if(!photo)throw new ApiError('NOT_FOUND',404);
-    const access=await permission(db,photo.taskId,user);if(!env.BUCKET)throw new ApiError('STORAGE_UNAVAILABLE',503);
+    const photo=await db.prepare('SELECT id,task_id AS taskId,uploader_id AS uploaderId,object_key AS objectKey,name,mime,size,deletion_state AS deletionState FROM task_photos WHERE id=?').bind(fileMatch![1]).first<Photo>();if(!photo)throw new ApiError('NOT_FOUND',404);
+    if(method==='DELETE'){
+        if(!user)throw new ApiError('AUTH_REQUIRED',401);
+        if(photo.uploaderId!==user.id)throw new ApiError('FORBIDDEN',403);
+        if(photo.deletionState==='deleted')return json({ok:true});
+        if(!env.BUCKET)throw new ApiError('STORAGE_UNAVAILABLE',503);
+        // Reserve in SQLite before touching R2. Both assignment paths exclude pending rows.
+        // An existing pending operation can finish even after cancellation/moderation.
+        const reserved=await db.prepare(`UPDATE task_photos SET deletion_state='pending' WHERE id=? AND uploader_id=? AND (deletion_state='pending' OR (deletion_state='active' AND EXISTS(SELECT 1 FROM tasks WHERE id=task_photos.task_id AND customer_id=? AND status='open' AND hidden=0)))`).bind(photo.id,user.id,user.id).run();
+        if(!reserved.meta.changes)throw new ApiError('INVALID_STATE',409);
+        await finishPhotoDeletion(env,photo);
+        return json({ok:true});
+    }
+    if(photo.deletionState==='deleted')throw new ApiError('NOT_FOUND',404);
+    await permission(db,photo.taskId,user);if(!env.BUCKET)throw new ApiError('STORAGE_UNAVAILABLE',503);
     if(method==='GET'){const object=await env.BUCKET.get(photo.objectKey);if(!object)throw new ApiError('NOT_FOUND',404);return new Response(object.body,{headers:{'Content-Type':photo.mime,'Content-Length':String(photo.size),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});}
-    if(method==='DELETE'){if(!access.canUpload||photo.uploaderId!==user!.id)throw new ApiError('FORBIDDEN',403);await env.BUCKET.delete(photo.objectKey);await db.prepare('DELETE FROM task_photos WHERE id=?').bind(photo.id).run();return json({ok:true});}
     throw new ApiError('NOT_FOUND',404);
+}
+async function finishPhotoDeletion(env:Cloudflare.Env,photo:{id:string;objectKey:string}) {
+    await env.BUCKET!.delete(photo.objectKey);
+    // Keep the retry identity, but not file metadata, so an old concurrent DELETE cannot
+    // remove a fresh upload recreated with the same clientId/object key.
+    await env.DB!.prepare("UPDATE task_photos SET deletion_state='deleted',object_key='',name='',mime='',size=0 WHERE id=? AND deletion_state='pending'").bind(photo.id).run();
+}
+export async function cleanupPendingTaskPhotos(env:Cloudflare.Env,limit=20) {
+    if(!env.DB||!env.BUCKET)return 0;
+    const rows=(await env.DB.prepare("SELECT id,object_key AS objectKey FROM task_photos WHERE deletion_state='pending' ORDER BY created_at,id LIMIT ?").bind(Math.min(100,Math.max(1,limit))).all<{id:string;objectKey:string}>()).results;
+    for(const photo of rows)await finishPhotoDeletion(env,photo);
+    return rows.length;
 }
