@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import "../../../components/service-pages.css";
@@ -69,18 +70,18 @@ export default async function ServicePage({ params }: Props) {
     };
     return <main className="service-page">
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, "\\u003c") }} />
-        <nav className="service-navigation" aria-label="Навигация"><a className="service-brand" href="/">Близко<span>.</span></a><a href={`/?category=${category}`}>К поиску мастеров →</a></nav>
+        <nav className="service-navigation" aria-label="Навигация"><Link prefetch={false} className="service-brand" href="/">Близко<span>.</span></Link><Link prefetch={false} href={`/?category=${category}`}>К поиску мастеров →</Link></nav>
         <article>
-            <nav className="service-breadcrumbs" aria-label="Хлебные крошки"><a href="/">Главная</a><span aria-hidden="true">/</span><span aria-current="page">{service.name}</span></nav>
+            <nav className="service-breadcrumbs" aria-label="Хлебные крошки"><Link prefetch={false} href="/">Главная</Link><span aria-hidden="true">/</span><span aria-current="page">{service.name}</span></nav>
             <h1>{service.title}</h1><p className="service-intro">{service.intro}</p>
-            <div className="service-actions"><a className="primary-button" href={`/?category=${category}&dialog=create`}>Описать задачу</a><a className="outline-button" href={`/?category=${category}`}>Посмотреть мастеров</a></div>
+            <div className="service-actions"><Link prefetch={false} className="primary-button" href={`/?category=${category}&dialog=create`}>Описать задачу</Link><Link prefetch={false} className="outline-button" href={`/?category=${category}`}>Посмотреть мастеров</Link></div>
             <p className="service-availability">Наличие исполнителей зависит от выбранной области и фильтров. Если реальных анкет пока нет, приложение сообщает об этом; карточки с меткой «Демо» служат только примерами и не принимают заказы.</p>
             <section><h2>Что подготовить перед заказом</h2><ul>{service.prepare.map(item => <li key={item}>{item}</li>)}</ul></section>
             <section><h2>Пример описания задачи</h2><blockquote>{service.example}</blockquote><p className="service-caption">Это пример текста, а не опубликованный заказ.</p></section>
             <section><h2>Как согласовать стоимость</h2><p>{service.scope}</p><p>Универсальной цены на этой странице нет. В смете отдельно указываются работа, материалы и выезд; клиент подтверждает сумму и время. Оплата через сервис сейчас не подключена.</p></section>
             <section><h2>Как проходит заказ в Близко</h2><ol><li>Выберите город и приблизительную область, опишите задачу и желаемое время. Для публикации потребуется вход.</li><li>Добавьте фотографии к созданному заказу. Подходящие исполнители смогут посмотреть их до отклика.</li><li>Сравните реальные отклики, обсудите детали и подтвердите смету выбранного мастера.</li><li>После работы подтвердите завершение или откройте спор. Отзыв доступен заказчику после завершения заказа.</li></ol><p>Точный адрес и личные документы не размещайте в публичном описании или фотографиях. Приблизительная точка на карте не подтверждает квалификацию исполнителя.</p></section>
-            <section className="service-other"><h2>Другие услуги</h2><nav aria-label="Категории услуг">{Object.entries(services).filter(([key])=>key!==category).map(([key,item])=><a key={key} href={`/services/${key}`}>{item.name} →</a>)}</nav></section>
+            <section className="service-other"><h2>Другие услуги</h2><nav aria-label="Категории услуг">{Object.entries(services).filter(([key])=>key!==category).map(([key,item])=><Link prefetch={false} key={key} href={`/services/${key}`}>{item.name} →</Link>)}</nav></section>
         </article>
-        <div className="service-bottom"><a href={`/?category=${category}&dialog=create`}>Перейти к созданию заказа →</a><a href="/">Открыть Близко</a></div>
+        <div className="service-bottom"><Link prefetch={false} href={`/?category=${category}&dialog=create`}>Перейти к созданию заказа →</Link><Link prefetch={false} href="/">Открыть Близко</Link></div>
     </main>;
 }
