@@ -43,6 +43,7 @@ import { discoveryWords, taskSuggestions } from "../lib/client/discovery-text";
 import { useAppRoute } from "../lib/client/use-app-route";
 import {growthWords} from "../lib/client/growth-text";
 import Portfolio from "./Portfolio";
+import ProcessingConsent from "./ProcessingConsent";
 import PublicProfileSettings from "./PublicProfileSettings";
 import type {PhotoDraftStore} from "./TaskPhotos";
 import { notificationPath } from "../lib/client/mobile-navigation";
@@ -712,6 +713,7 @@ export default function Marketplace() {
         setBusy(true);
         setFormError("");
         try {
+            if(values.processingGate!=="ready")throw new Error("LEGAL_SETUP_REQUIRED");
             const selectedArea =
                 districts.find(
                     (d) =>
@@ -749,6 +751,7 @@ export default function Marketplace() {
                           invitedProId,
                           visitId: pendingVisitId,
                       };
+            Object.assign(body,{processingConsent:values.processingConsent==="true",processingVersion:values.processingVersion});
             if(path === "/tasks" && taskLocked && pendingTask.current) body=JSON.parse(pendingTask.current.fingerprint);
             if(path === "/tasks") { const fingerprint=JSON.stringify(body); if(pendingTask.current?.fingerprint!==fingerprint) pendingTask.current={fingerprint,clientId:crypto.randomUUID()}; Object.assign(body,{clientId:pendingTask.current.clientId}); }
             const result = await api<{ task?: { id: string; }; }>(path, {
@@ -1872,6 +1875,7 @@ export default function Marketplace() {
                                     </p>
                                 )}
                                 </fieldset>
+                                <ProcessingConsent key={`${me.user.id}:task:${lang}`} lang={lang}/>
                                 <button
                                     className="primary-button full"
                                     disabled={busy}
@@ -2020,6 +2024,7 @@ export default function Marketplace() {
                                 {formError && (
                                     <p className="error-banner">{formError}</p>
                                 )}
+                                <ProcessingConsent key={`${me.user.id}:profile:${lang}`} lang={lang}/>
                                 <button
                                     className="primary-button full"
                                     disabled={busy}

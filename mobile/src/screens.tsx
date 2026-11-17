@@ -160,7 +160,6 @@ export function Discovery({ lang, user, open }: Props) {
           <View key={p.id} style={s.card}>
             <Text style={s.h}>
               {user ? p.name : w.pros}
-              {p.demonstration ? " · Демо" : ""}
             </Text>
             <Text>
               {w[p.category]} · {p.priceFrom} ₽ · {p.distanceKm?.toFixed(1)} km

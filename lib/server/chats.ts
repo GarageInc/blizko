@@ -25,7 +25,7 @@ async function messages(db:D1Database,taskId:string,proId:string,before?:{create
     const hasMore=rows.length>100; const selected=rows.slice(0,100).reverse();
     if(selected.length) {
         const files=(await db.prepare(`SELECT ${attachmentColumns},message_id AS messageId FROM attachments WHERE message_id IN (${selected.map(()=>'?').join(',')})`).bind(...selected.map(m=>m.id)).all<{id:string;name:string;mime:string;size:number;messageId:string}>()).results;
-        for(const m of selected) m.attachments=files.filter(f=>f.messageId===m.id).map(({messageId:_,...f})=>fileResult(f));
+        for(const m of selected) m.attachments=files.filter(f=>f.messageId===m.id).map(f=>fileResult({id:f.id,name:f.name,mime:f.mime,size:f.size}));
     }
     return {messages:selected,hasMore};
 }
