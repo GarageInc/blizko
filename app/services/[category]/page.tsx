@@ -75,7 +75,7 @@ export default async function ServicePage({ params }: Props) {
             <nav className="service-breadcrumbs" aria-label="Хлебные крошки"><Link prefetch={false} href="/">Главная</Link><span aria-hidden="true">/</span><span aria-current="page">{service.name}</span></nav>
             <h1>{service.title}</h1><p className="service-intro">{service.intro}</p>
             <div className="service-actions"><Link prefetch={false} className="primary-button" href={`/?category=${category}&dialog=create`}>Описать задачу</Link><Link prefetch={false} className="outline-button" href={`/?category=${category}`}>Посмотреть мастеров</Link></div>
-            <p className="service-availability">Наличие исполнителей зависит от выбранной области и фильтров. Если реальных анкет пока нет, приложение сообщает об этом; карточки с меткой «Демо» служат только примерами и не принимают заказы.</p>
+            <p className="service-availability">Наличие исполнителей зависит от выбранной области и фильтров. Если реальных анкет пока нет, приложение сообщает об этом; отдельный раздел примеров помогает познакомиться с интерфейсом и не принимает заказы.</p>
             <section><h2>Что подготовить перед заказом</h2><ul>{service.prepare.map(item => <li key={item}>{item}</li>)}</ul></section>
             <section><h2>Пример описания задачи</h2><blockquote>{service.example}</blockquote><p className="service-caption">Это пример текста, а не опубликованный заказ.</p></section>
             <section><h2>Как согласовать стоимость</h2><p>{service.scope}</p><p>Универсальной цены на этой странице нет. В смете отдельно указываются работа, материалы и выезд; клиент подтверждает сумму и время. Оплата через сервис сейчас не подключена.</p></section>

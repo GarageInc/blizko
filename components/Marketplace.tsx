@@ -1243,7 +1243,7 @@ export default function Marketplace() {
                                                                     {p.name}
                                                                 </h3>
                                                             </button>
-                                                            {p.demonstration && <span className="example-badge card-example-badge">{examples.badge}</span>}
+                                                            
                                                             {!p.demonstration && p.completedCount >
                                                                 0 && (
                                                                 <Icon
