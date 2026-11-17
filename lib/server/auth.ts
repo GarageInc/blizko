@@ -1,3 +1,4 @@
+import {legalReadiness} from "./legal.ts";
 import type { AuthProvider, User } from "./contracts.ts";
 import { ApiError, cookie, database, hash, isLocalDevelopment, randomToken, readCookie } from "./core.ts";
 
@@ -16,7 +17,7 @@ function credentials(env: Cloudflare.Env, provider: ProviderId) {
 export function providers(env: Cloudflare.Env, request: Request, development: boolean): AuthProvider[] {
     return (["yandex", "vk", "google", "x"] as const).map(id => {
         const { clientId, clientSecret } = credentials(env, id);
-        return { id, name: configs[id].name, available: Boolean(env.DB && clientId && (id === "vk" || clientSecret) && (env.APP_ORIGIN || isLocalDevelopment(request, development))), url: `/auth/${id}/start` };
+        return { id, name: configs[id].name, available: Boolean((isLocalDevelopment(request,development)||legalReadiness(env).ready) && env.DB && clientId && (id === "vk" || clientSecret) && (env.APP_ORIGIN || isLocalDevelopment(request, development))), url: `/auth/${id}/start` };
     });
 }
 export async function currentUser(request: Request, env: Cloudflare.Env, development: boolean): Promise<User | null> {
@@ -26,6 +27,7 @@ export async function currentUser(request: Request, env: Cloudflare.Env, develop
         const user = await db.prepare("SELECT u.id, u.name, u.role, u.avatar_url AS avatarUrl FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?").bind(await hash(token), new Date().toISOString()).first<User>();
         if (user) return user;
     }
+    if(env.RUNTIME_KIND==='node'||(!isLocalDevelopment(request,development)&&!legalReadiness(env).ready))return null;
     // This capability is opt-in: the trusted gateway must strip client-supplied identity headers.
     if (env.SITES_AUTH_ENABLED !== "true" && !isLocalDevelopment(request, development)) return null;
     const subject = request.headers.get("oai-authenticated-user-id");

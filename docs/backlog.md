@@ -21,3 +21,11 @@
 ## Verification limits
 
 Automated tests cover SQL/auth boundaries and localisation. A loopback-only HTTP smoke script checks the real Worker/D1 task lifecycle. Native Chrome checks covered discovery, category/map sync, login and task publication. Responsive CSS and installable PWA assets are implemented. Native Chrome desktop verification covered discovery, language switching, login and task publication. Device emulation was blocked when the computer-use session stopped due to its current-URL restriction; physical mobile-device QA and live external OAuth accounts remain to be tested. Native Expo delivery is a subsequent release described in docs/mobile.md.
+
+## Before admitting real users on RU infrastructure
+
+- Owner chooses operator (physical person/IP), supplies real details, verifies RKN notification, legal bases, processors, physical RU locations, cross-border flows, retention and incident/remediation processes. LEGAL_READY remains false until these are resolved; code is not a legal certification.
+- Execute full account-access/deletion procedures, including conversation participants, contractor copies, retention holds and backup lifecycle; current UI records a request and withdraws publication, it does not claim erasure completed.
+- Verify actual HTTPS/DNS, OAuth and SMTP on the purchased/approved server. None exists yet; no purchase/send was authorized/executed.
+- Third-party crawling requires source terms/license/processing basis and allowed fields; Zoon could not be verified. Only owner-provided own-file imports are implemented. There are no scraped ad-consent records.
+- Real-device QA for new legal/import/subscription forms remains pending.

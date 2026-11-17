@@ -1,10 +1,11 @@
 import type { Metadata, Viewport } from "next";
+import { appOrigin } from "../lib/server/public-catalog";
 import {env} from "cloudflare:workers";
 import "./globals.css";
 import PwaSetup from "../components/PwaSetup";
 
 const baseMetadata: Metadata = {
-    metadataBase: new URL("https://blizko-garageinc.givinghotel8.chatgpt.site"),
+
     title: "Близко — поиск мастеров и задания на ремонт",
     alternates: { canonical: "/" },
     openGraph: { type: "website", locale: "ru_RU", siteName: "Близко", url: "/", title: "Близко — поиск мастеров и задания на ремонт", description: "Сантехника, электрика и мелкий ремонт: поиск исполнителей, обсуждение задачи и согласование сметы." },
@@ -16,7 +17,7 @@ const baseMetadata: Metadata = {
     appleWebApp: { capable: true, statusBarStyle: "default", title: "Близко" },
 };
 export function generateMetadata():Metadata {
-    return {...baseMetadata,verification:{...(env.GOOGLE_SITE_VERIFICATION?{google:env.GOOGLE_SITE_VERIFICATION}:{}),...(env.YANDEX_SITE_VERIFICATION?{yandex:env.YANDEX_SITE_VERIFICATION}:{})}};
+    return {...baseMetadata,metadataBase:new URL(appOrigin(env)),verification:{...(env.GOOGLE_SITE_VERIFICATION?{google:env.GOOGLE_SITE_VERIFICATION}:{}),...(env.YANDEX_SITE_VERIFICATION?{yandex:env.YANDEX_SITE_VERIFICATION}:{})}};
 }
 export const viewport: Viewport = {
     width: "device-width",
@@ -36,10 +37,12 @@ export default function RootLayout({
                 <link rel="preload" href="/fonts/golos-text-variable.ttf" as="font" type="font/ttf" crossOrigin="anonymous" />
             </head>
             <body>
-                <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ "@context": "https://schema.org", "@type": "WebSite", name: "Близко", url: "https://blizko-garageinc.givinghotel8.chatgpt.site/", inLanguage: "ru" }) }} />
+                <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ "@context": "https://schema.org", "@type": "WebSite", name: "Близко", url: appOrigin(env)+"/", inLanguage: "ru" }) }} />
                 {children}
                 <PwaSetup />
             </body>
         </html>
     );
 }
+
+export const dynamic = "force-dynamic";

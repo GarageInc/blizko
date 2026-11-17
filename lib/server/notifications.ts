@@ -1,3 +1,4 @@
+import {legalReadiness} from "./legal.ts";
 import { browserDevice } from "./device.ts";
 import { buildPushPayload } from '@block65/webcrypto-web-push';
 import { ApiError, hash, json, readBody, textField } from './core.ts';
@@ -51,6 +52,7 @@ export async function handleNotifications(request:Request,env:Cloudflare.Env,use
 }
 const copy={ru:['Близко','Есть обновление по вашему заказу. Откройте приложение.'],en:['Blizko','There is an update about your task. Open the app.'],de:['Blizko','Es gibt Neuigkeiten zu Ihrem Auftrag. Öffnen Sie die App.']};
 export async function deliverNotifications(env:Cloudflare.Env,limit=2) {
+    if(!legalReadiness(env).ready)return {delivered:0};
     if(!env.DB||!env.VAPID_PUBLIC_KEY||!env.VAPID_PRIVATE_KEY||!env.APP_ORIGIN)return {delivered:0};
     const db=env.DB;const now=new Date().toISOString();
     const rows=(await db.prepare(`SELECT id,user_id AS userId,task_id AS taskId,kind,attempts FROM notification_outbox WHERE delivered_at IS NULL AND attempts<8 AND (next_attempt_at IS NULL OR next_attempt_at<=?) AND (lease_until IS NULL OR lease_until<?) AND EXISTS(SELECT 1 FROM push_subscriptions WHERE user_id=notification_outbox.user_id) ORDER BY created_at LIMIT ?`).bind(now,now,Math.min(50,limit)).all<{id:string;userId:string;taskId:string|null;kind:string;attempts:number}>()).results;

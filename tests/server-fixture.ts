@@ -19,7 +19,7 @@ export function fixture() {
     }
     let batchQueue:Promise<unknown>=Promise.resolve();
     const db = { prepare: prepared, async batch(statements: ReturnType<typeof prepared>[]) { const next=batchQueue.then(async()=>{sqlite.exec("BEGIN");try{const result=[];for(const s of statements)result.push(await s.run());sqlite.exec("COMMIT");return result;}catch(error){sqlite.exec("ROLLBACK");throw error;}});batchQueue=next.catch(()=>{});return next; } } as unknown as D1Database;
-    const env: Cloudflare.Env = { DB: db };
+    const env: Cloudflare.Env = { DB: db, DATA_REGION:'RU', LEGAL_READY:'true', LEGAL_OPERATOR_NAME:'Test operator', LEGAL_OPERATOR_ADDRESS:'Test address', LEGAL_CONTACT_EMAIL:'privacy@example.test', LEGAL_POLICY_VERSION:'test-v1', APP_ORIGIN:'https://example.test' };
     async function request(path: string, method = "GET", body?: unknown, cookie?: string, development = false, extraHeaders: Record<string, string> = {}) {
         if(method==="POST" && body && typeof body==="object" && (path==="tasks"||path==="visits"||/^tasks\/[^/]+\/messages$/.test(path)||/\/quotes(?:\/[^/]+\/accept)?$/.test(path))){
             body={...body,clientId:(body as Record<string,unknown>).clientId??crypto.randomUUID()};

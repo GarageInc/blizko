@@ -13,16 +13,21 @@
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.ts"
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "build:node": "next build --webpack",
+    "start:node": "next start",
+    "db:migrate:node": "node deploy/migrate.mjs",
+    "test:runtime": "node --experimental-strip-types --test lib/runtime/storage.test.ts"
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "2.0.0",
     "drizzle-orm": "0.45.2",
     "leaflet": "^1.9.4",
-    "next": "16.3.4",
+    "next": "16.4.6",
+    "nodemailer": "10.6.0",
     "react": "19.2.6",
     "react-dom": "19.2.6",
-    "zod": "^3.25.76"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.37.1",
@@ -47,7 +52,10 @@
   "type": "module",
   "overrides": {
     "miniflare": {
-      "sharp": "0.35.4"
-    }
+      "sharp": "0.35.5"
+    },
+    "sharp": "0.35.5",
+    "source-map-js": "1.2.2",
+    "baseline-browser-mapping": "2.11.0"
   }
 }

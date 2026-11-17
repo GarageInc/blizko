@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import "../../../components/service-pages.css";
 
-const origin = "https://blizko-garageinc.givinghotel8.chatgpt.site";
+import {env} from "cloudflare:workers";
+import {appOrigin} from "../../../lib/server/public-catalog";
+export const dynamic="force-dynamic";
 const services = {
     plumbing: {
         name: "Сантехника",
@@ -53,6 +55,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function ServicePage({ params }: Props) {
     const { category } = await params;
     const service = categoryData(category);
+    const origin=appOrigin(env);
     const url = `${origin}/services/${category}`;
     const structuredData = {
         "@context": "https://schema.org",

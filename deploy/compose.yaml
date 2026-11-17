@@ -1,0 +1,83 @@
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: ${BLIZKO_IMAGE:-blizko:local}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      BLIZKO_DATA_DIR: /var/lib/blizko
+      SITES_AUTH_ENABLED: "false"
+    volumes:
+      - app_data:/var/lib/blizko
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=1770
+      - /app/.next/cache:uid=1000,gid=1000,mode=0700
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    init: true
+    stop_grace_period: 30s
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/me').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+  maintenance:
+    image: ${BLIZKO_IMAGE:-blizko:local}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MAINTENANCE_ORIGIN: http://app:3000
+    command: [node, deploy/maintenance-loop.mjs]
+    depends_on:
+      app:
+        condition: service_healthy
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    init: true
+  mail:
+    profiles: [mail]
+    image: ${BLIZKO_IMAGE:-blizko:local}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      BLIZKO_DATA_DIR: /var/lib/blizko
+    command: [node, --experimental-strip-types, deploy/email-dispatch.mjs, --confirmations, --loop]
+    volumes:
+      - app_data:/var/lib/blizko
+    depends_on:
+      app:
+        condition: service_healthy
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    init: true
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in deploy/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+volumes:
+  app_data:
+    name: ${BLIZKO_DATA_VOLUME:-blizko_data}
+  caddy_data:
+  caddy_config:

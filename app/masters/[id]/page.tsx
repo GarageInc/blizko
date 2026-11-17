@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { env } from "cloudflare:workers";
 import { notFound } from "next/navigation";
-import { getPublicProfile, origin } from "../../../lib/server/public-catalog";
+import { getPublicProfile, appOrigin } from "../../../lib/server/public-catalog";
 import { CatalogShell, JsonLd, categoryNames, cityPath } from "../_components";
 export const dynamic = "force-dynamic";
 type Props={params:Promise<{id:string}>};
 async function load(props:Props){const {id}=await props.params;const profile=await getPublicProfile(env,id);if(!profile)notFound();return profile;}
 export async function generateMetadata(props:Props):Promise<Metadata>{const p=await load(props);const title=`${p.name} — ${categoryNames[p.category]||"Мастер"}, ${p.city} | Близко`;const description=p.bio.slice(0,180)||`Открытый профиль исполнителя: ${p.city}. Обсудите задачу и согласуйте смету в Близко.`;return{title,description,alternates:{canonical:`/masters/${encodeURIComponent(p.id)}`},openGraph:{type:"profile",title,description,url:`/masters/${encodeURIComponent(p.id)}`},twitter:{card:"summary",title,description}};}
-export default async function Professional(props:Props){const p=await load(props);const url=`${origin}/masters/${encodeURIComponent(p.id)}`;const category=categoryNames[p.category]||"Услуги мастера";return <CatalogShell>
+export default async function Professional(props:Props){const p=await load(props);const url=`${appOrigin(env)}/masters/${encodeURIComponent(p.id)}`;const category=categoryNames[p.category]||"Услуги мастера";return <CatalogShell>
     <JsonLd value={{"@context":"https://schema.org","@graph":[{"@type":"Person","@id":`${url}#person`,name:p.name,url,description:p.bio,...(p.photoUrl?{image:p.photoUrl}:{})},{"@type":"Service","@id":`${url}#service`,name:category,description:p.bio,provider:{"@id":`${url}#person`},areaServed:{"@type":"City",name:p.city},url}]}}/>
     <nav className="catalog-breadcrumbs" aria-label="Хлебные крошки"><a href="/masters">Мастера</a><span>/</span><a href={cityPath(p.category,p.city)}>{category} · {p.city}</a></nav>
     <article className="public-professional"><div className="professional-heading">{p.photoUrl&&<img className="professional-photo" src={p.photoUrl} alt={p.name} width={112} height={112}/>}<div><p className="catalog-kicker">{category} · {p.city}</p><h1>{p.name}</h1><p className="small muted">Анкета №{p.id}</p><p>{p.available?"Принимает обращения — уточните свободное время":"Доступность уточняйте перед заказом"}</p></div></div>

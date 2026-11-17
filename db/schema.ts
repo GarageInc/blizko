@@ -92,8 +92,32 @@ export const userDrafts=sqliteTable("user_drafts",{
 },t=>[index("draft_owner_device").on(t.userId,t.deviceHash),index("draft_expiry").on(t.updatedAt)]);
 
 export const publicProfiles=sqliteTable("public_profiles",{
+    publicationConsentId:text("publication_consent_id"),
     photoKey:text("photo_key"),photoUploadedAt:text("photo_uploaded_at"),
     proId:text("pro_id").primaryKey().references(()=>profiles.id),published:integer("published").notNull().default(0),
     name:text("name").notNull(),bio:text("bio").notNull(),city:text("city").notNull(),cityKey:text("city_key").notNull(),
     yearsExperience:integer("years_experience"),photoUrl:text("photo_url"),updatedAt:text("updated_at").notNull(),
 },t=>[index("public_profile_city").on(t.published,t.cityKey)]);
+
+export const consentReceipts=sqliteTable("consent_receipts",{
+    id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>users.id),purpose:text("purpose").notNull(),version:text("version").notNull(),consentText:text("consent_text").notNull(),scope:text("scope").notNull(),createdAt:text("created_at").notNull(),expiresAt:text("expires_at").notNull(),revokedAt:text("revoked_at"),
+},t=>[index("consent_owner").on(t.userId,t.purpose)]);
+export const profileImports=sqliteTable("profile_imports",{
+    id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>users.id),sourceUrl:text("source_url"),sourceKind:text("source_kind").notNull(),permissionRef:text("permission_ref").notNull(),payload:text("payload").notNull(),status:text("status").notNull().default("draft"),createdAt:text("created_at").notNull(),expiresAt:text("expires_at").notNull(),consentId:text("consent_id").notNull().references(()=>consentReceipts.id),
+},t=>[index("import_owner").on(t.userId,t.createdAt)]);
+export const privacyRequests=sqliteTable("privacy_requests",{
+    id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>users.id),kind:text("kind").notNull(),status:text("status").notNull().default("pending"),createdAt:text("created_at").notNull(),resolvedAt:text("resolved_at"),
+},t=>[index("privacy_request_owner").on(t.userId,t.createdAt)]);
+export const emailSubscriptions=sqliteTable("email_subscriptions",{
+    id:text("id").primaryKey(),email:text("email").notNull().unique(),status:text("status").notNull(),confirmationHash:text("confirmation_hash"),confirmationExpiresAt:text("confirmation_expires_at"),unsubscribeHash:text("unsubscribe_hash").notNull(),unsubscribeCiphertext:text("unsubscribe_ciphertext"),requestedAt:text("requested_at").notNull(),confirmedAt:text("confirmed_at"),unsubscribedAt:text("unsubscribed_at"),policyVersion:text("policy_version").notNull(),consentText:text("consent_text").notNull(),advertisingConsent:integer("advertising_consent").notNull(),processingConsent:integer("processing_consent").notNull(),
+});
+export const emailCampaigns=sqliteTable("email_campaigns",{
+    id:text("id").primaryKey(),subject:text("subject").notNull(),body:text("body").notNull(),status:text("status").notNull().default("draft"),createdAt:text("created_at").notNull(),
+});
+export const emailOutbox=sqliteTable("email_outbox",{
+    id:text("id").primaryKey(),subscriptionId:text("subscription_id").notNull().references(()=>emailSubscriptions.id),kind:text("kind").notNull(),campaignId:text("campaign_id").references(()=>emailCampaigns.id),subject:text("subject").notNull(),body:text("body").notNull(),createdAt:text("created_at").notNull(),sentAt:text("sent_at"),status:text("status").notNull().default("queued"),attempts:integer("attempts").notNull().default(0),leaseUntil:text("lease_until"),
+},t=>[index("email_queue").on(t.status,t.createdAt),uniqueIndex("email_campaign_recipient").on(t.subscriptionId,t.campaignId)]);
+
+export const emailConsentEvents=sqliteTable("email_consent_events",{
+    id:text("id").primaryKey(),subscriptionId:text("subscription_id").notNull().references(()=>emailSubscriptions.id),kind:text("kind").notNull(),policyVersion:text("policy_version").notNull(),consentText:text("consent_text").notNull(),createdAt:text("created_at").notNull(),
+},t=>[index("email_consent_history").on(t.subscriptionId,t.createdAt)]);

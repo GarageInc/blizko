@@ -566,6 +566,7 @@ test("only a Google callback with the allowlisted verified email grants admin ac
         assert.equal((await f.request("admin/users", "GET", undefined, wrongProvider.split(";")[0])).status, 403);
         await login({ sub: "owner-google", name: "Owner", email: "owner@example.test", email_verified: false });
         assert.equal((await f.request("admin/users", "GET", undefined, ownerCookie)).status, 403);
+        f.env.APP_ORIGIN = "https://example.test";
         f.env.SITES_AUTH_ENABLED = "true";
         assert.equal((await f.request("admin/users", "GET", undefined, undefined, false, { "oai-authenticated-user-id": "fake-owner", "oai-authenticated-user-email": "owner@example.test" })).status, 403);
         assert.equal((await f.request("auth/logout", "POST", {}, ownerCookie)).status, 200);
