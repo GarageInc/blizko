@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import Image from "next/image";
+import { useEffectEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { User } from "../lib/server/contracts";
 import type { Lang } from "../lib/client/i18n";
 import { api, ApiError, isUncertain } from "../lib/client/api";
@@ -83,12 +84,13 @@ function ChatSession({ lang, user, taskId, proId, onChanged, onDraftChange, draf
         else drafts.delete(draftKey);
         onDraftChange?.();
     }, [body, uploads, sending, sendFailed, drafts, draftKey,quoteDraft,quoteBusy,onDraftChange]);
+    const readVisible = useEffectEvent(() => markRead());
     useEffect(() => {
         const end = historyEnd.current;
         if (!end) return;
         const observer = new IntersectionObserver(([entry]) => {
             endVisible.current = entry.isIntersecting;
-            if (entry.isIntersecting) void markRead();
+            if (entry.isIntersecting) void readVisible();
         }, { threshold: 1 });
         observer.observe(end);
         return () => observer.disconnect();
@@ -134,10 +136,11 @@ function ChatSession({ lang, user, taskId, proId, onChanged, onDraftChange, draf
         document.addEventListener("visibilitychange", sync);
         window.addEventListener("online", sync);
         window.addEventListener("offline", sync);
+        const activeRequests = requests.current;
         return () => {
             alive.current = false;
-            requests.current.forEach((request) => request.abort());
-            requests.current.clear();
+            activeRequests.forEach((request) => request.abort());
+            activeRequests.clear();
             clearInterval(timer);
             document.removeEventListener("visibilitychange", sync);
             window.removeEventListener("online", sync);
@@ -167,7 +170,7 @@ function ChatSession({ lang, user, taskId, proId, onChanged, onDraftChange, draf
             setJump(false);
         } else if (previousLast.current && previousLast.current !== detail.messages.at(-1)?.id) setJump(true);
         previousLast.current = detail.messages.at(-1)?.id || null;
-        void markRead();
+        void readVisible();
     }, [detail]);
 
     async function loadOlder() {
@@ -297,7 +300,7 @@ function ChatSession({ lang, user, taskId, proId, onChanged, onDraftChange, draf
         {(serverDraft.status==='error'||serverDraft.status==='conflict')&&<p role="alert" className="bz-chat-error">{lang==='ru'?(serverDraft.status==='conflict'?'Черновик изменён в другой вкладке. Скопируйте текст перед обновлением.':'Черновик пока не сохранён. Проверьте подключение.') :lang==='de'?'Entwurf nicht gespeichert. Verbindung oder andere Tabs prüfen.':'Draft not saved. Check your connection or other tabs.'}{serverDraft.status==='error'&&<button type="button" onClick={serverDraft.retry}>{w.retry}</button>}</p>}
 
         <header className="bz-chat-header">
-            <span className="bz-chat-avatar" aria-hidden="true">{detail?.peer.avatarUrl ? <img src={detail.peer.avatarUrl} alt="" width={44} height={44} referrerPolicy="no-referrer" /> : <Icon name="message" size={23} />}</span>
+            <span className="bz-chat-avatar" aria-hidden="true">{detail?.peer.avatarUrl ? <Image unoptimized src={detail.peer.avatarUrl} alt="" width={44} height={44} referrerPolicy="no-referrer" /> : <Icon name="message" size={23} />}</span>
             <div><p className="bz-chat-eyebrow"><Icon name="shield" size={12} />{w.private}</p><h3>{detail?.peer.name || w.loading}</h3>{detail && <p className="bz-chat-task">{detail.task.title}</p>}</div>
             <button className="bz-icon-button" type="button" onClick={() => void refresh.current()} disabled={!online} aria-label={w.reload}><Icon name="refresh" size={19} /></button>
         </header>
@@ -378,6 +381,7 @@ function Attachment({ attachment, lang }: { attachment: ChatAttachment; lang: La
     const url = `/api/attachments/${encodeURIComponent(attachment.id)}`;
     const image = attachment.mime.startsWith("image/") && fileTypes.has(attachment.mime);
     return <a className={`bz-attachment ${image && !failed ? "bz-attachment-image" : ""}`} href={url} target="_blank" rel="noopener noreferrer" aria-label={`${w.openFile}: ${attachment.name}`}>
+        {/* eslint-disable-next-line @next/next/no-img-element -- Authenticated attachments have unknown dimensions and must bypass optimizer caching. */}
         {image && !failed ? <img src={url} alt={attachment.name} loading="lazy" onError={() => setFailed(true)} /> : <span className="bz-file-symbol">{attachment.mime === "application/pdf" ? "PDF" : <Icon name="bag" size={20} />}</span>}
         <span className="bz-attachment-caption"><strong>{attachment.name}</strong><small>{new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(attachment.size / 1024)} KiB</small></span>
     </a>;

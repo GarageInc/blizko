@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useLayoutEffect, useCallback, useEffect, useState, useRef } from "react";
 import type { Bid, Category, Message, Review, Task, User } from "../lib/server/contracts";
 import { api } from "../lib/client/api";
 import { errorText, type Text, type Lang } from "../lib/client/i18n";
@@ -82,6 +82,7 @@ export default function TaskBoard({
     const replacementRequest=useRef<{clientId:string;reason:string}|null>(null);
     const chatAnchor=useRef<HTMLDivElement>(null);
     const [chatProId,setChatProId]=useState<string|null>(null);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Synchronize the externally selected private conversation.
     useEffect(()=>setChatProId(initialChatProId||null),[selectedTaskId,initialChatProId]);
     const u = uxWords[lang];
     const d = discoveryWords[lang];
@@ -95,7 +96,7 @@ export default function TaskBoard({
     const [failure, setFailure] = useState("");
     const viewer = user?.id || "guest";
     const viewerRef = useRef(viewer);
-    viewerRef.current = viewer;
+    useLayoutEffect(() => { viewerRef.current = viewer; }, [viewer]);
     const [detailCache, setDetailCache] = useState<{
         viewer: string;
         value: Detail;
@@ -114,12 +115,12 @@ export default function TaskBoard({
     const [busy, setBusy] = useState(false);
     const [cancelPending, setCancelPending] = useState(false);
     const selectedRef = useRef(selectedId);
-    selectedRef.current = selectedId;
+    useLayoutEffect(() => { selectedRef.current = selectedId; }, [selectedId]);
     const detailGate = useRef(createRequestGate());
     const feedGate = useRef(createRequestGate());
     const feedKey = `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}:${mine?statusFilter:'open'}`;
     const feedRef = useRef(feedKey);
-    feedRef.current = feedKey;
+    useLayoutEffect(() => { feedRef.current = feedKey; }, [feedKey]);
     const [, refreshDraft] = useState(0);
     const draft = readTaskDraft(drafts, user?.id || null, selectedId);
     const { price, bidMessage, message, comment, rating } = draft;
@@ -165,6 +166,7 @@ export default function TaskBoard({
         }
     }, [mine, user, t, taskCategory, nearby,statusFilter]);
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset feed state before issuing a remote request; stale responses are gated.
         void load();
     }, [load, refreshKey]);
     async function loadMore(){
@@ -202,6 +204,7 @@ export default function TaskBoard({
     );
     useEffect(() => {
         detailGate.current.invalidate();
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear prior selected-task state before the new remote request.
         setCancelPending(false);
         if (selectedId) {
             setDetail(null);
