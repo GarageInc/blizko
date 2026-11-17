@@ -33,6 +33,10 @@ async function sentMessage(db:D1Database,taskId:string,proId:string,id:string) {
     if(!row)throw new ApiError('NOT_FOUND',404);
     row.attachments=(await db.prepare(`SELECT ${attachmentColumns} FROM attachments WHERE message_id=?`).bind(id).all<{id:string;name:string;mime:string;size:number}>()).results.map(fileResult);return row;
 }
+function verifyMessageRetry(message:ChatMessage,input:Record<string,unknown>) {
+    const ids=input.attachmentIds??[];
+    if(message.body!==textField(input.body??'',4000,0)||!Array.isArray(ids)||ids.some(id=>typeof id!=='string')||JSON.stringify((message.attachments as {id:string}[]).map(file=>file.id).sort())!==JSON.stringify([...ids].sort()))throw new ApiError('IDEMPOTENCY_CONFLICT',409);
+}
 async function boundedFile(request:Request) {
     const limit=8*1024*1024;
     if(Number(request.headers.get('content-length'))>limit) throw new ApiError('FILE_TOO_LARGE',413);
@@ -121,7 +125,7 @@ export async function handleChats(request:Request,env:Cloudflare.Env,user:User|n
     if(action==='messages'){
         const clientId=textField(input.clientId,100);if(!/^[\w-]{8,100}$/.test(clientId))throw new ApiError('INVALID_INPUT');
         const existing=await db.prepare('SELECT id,task_id AS taskId,thread_pro_id AS proId FROM messages WHERE sender_id=? AND client_id=?').bind(user.id,clientId).first<{id:string;taskId:string;proId:string}>();
-        if(existing){if(existing.taskId!==taskId||existing.proId!==proId)throw new ApiError('INVALID_INPUT');const message=await sentMessage(db,taskId,proId,existing.id);if(message.body!==textField(input.body??'',4000,0)||!Array.isArray(input.attachmentIds??[])||JSON.stringify((message.attachments as {id:string}[]).map(f=>f.id).sort())!==JSON.stringify([...(input.attachmentIds as string[]||[])].sort()))throw new ApiError('IDEMPOTENCY_CONFLICT',409);return json({message});}
+        if(existing){if(existing.taskId!==taskId||existing.proId!==proId)throw new ApiError('INVALID_INPUT');const message=await sentMessage(db,taskId,proId,existing.id);verifyMessageRetry(message,input);return json({message});}
         if(!info.canWrite)throw new ApiError('INVALID_STATE',409);
         const body=textField(input.body??'',4000,0);const ids=input.attachmentIds??[];
         if(!Array.isArray(ids)||ids.length>4||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||id.length>100)||(!body&&!ids.length))throw new ApiError('INVALID_INPUT');
@@ -129,7 +133,7 @@ export async function handleChats(request:Request,env:Cloudflare.Env,user:User|n
         const inserted=db.prepare(`INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,client_id) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM messages WHERE sender_id=? AND created_at>?)<60 AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND hidden=0 AND status<>'cancelled' AND (status='open' OR pro_id=?) AND (status<>'open' OR reservation_expires_at IS NULL OR reservation_expires_at>?)) ${owned} ON CONFLICT(sender_id,client_id) DO NOTHING`).bind(id,taskId,proId,user.id,body,now,clientId,user.id,new Date(Date.now()-60_000).toISOString(),taskId,proId,now,...(ids.length?[...ids,taskId,proId,user.id,ids.length]:[]));
         const statements=[inserted];if(ids.length)statements.push(db.prepare(`UPDATE attachments SET message_id=? WHERE id IN (${ids.map(()=>'?').join(',')}) AND uploader_id=? AND message_id IS NULL AND EXISTS(SELECT 1 FROM messages WHERE id=?)`).bind(id,...ids,user.id,id));
         statements.push(notificationStatement(db,user.id===proId?info.task.customerId:proId,taskId,'message',id,{sql:'EXISTS(SELECT 1 FROM messages WHERE id=?)',bindings:[id]}));
-        const results=await db.batch(statements);if(!results[0].meta.changes){const retry=await db.prepare('SELECT id FROM messages WHERE sender_id=? AND client_id=? AND task_id=? AND thread_pro_id=?').bind(user.id,clientId,taskId,proId).first<{id:string}>();if(!retry)throw new ApiError('MESSAGE_NOT_SENT',409);return json({message:await sentMessage(db,taskId,proId,retry.id)});}
+        const results=await db.batch(statements);if(!results[0].meta.changes){const retry=await db.prepare('SELECT id FROM messages WHERE sender_id=? AND client_id=? AND task_id=? AND thread_pro_id=?').bind(user.id,clientId,taskId,proId).first<{id:string}>();if(!retry)throw new ApiError('MESSAGE_NOT_SENT',409);const message=await sentMessage(db,taskId,proId,retry.id);verifyMessageRetry(message,input);return json({message});}
         return json({message:await sentMessage(db,taskId,proId,id)},201);
     }
     if(action==='quotes'&&quoteId){
@@ -144,7 +148,7 @@ export async function handleChats(request:Request,env:Cloudflare.Env,user:User|n
         const writes=[db.prepare(`INSERT INTO quote_acceptances(id,customer_id,client_id,task_id,quote_id,expected_quote_id,created_at)
             SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks t JOIN chat_quotes q ON q.task_id=t.id JOIN bids b ON b.task_id=t.id AND b.pro_id=q.pro_id JOIN profiles p ON p.id=q.pro_id
             WHERE t.id=? AND t.customer_id=? AND t.hidden=0 AND t.accepted_quote_id IS ? AND (t.status='open' OR (t.status='assigned' AND t.pro_id=?))
-            AND (t.status<>'open' OR t.reservation_expires_at IS NULL OR t.reservation_expires_at>?) AND q.id=? AND q.pro_id=? AND p.hidden=0 AND q.appointment_at>?)
+            AND (t.status<>'open' OR t.reservation_expires_at IS NULL OR t.reservation_expires_at>?) AND q.id=? AND q.pro_id=? AND p.hidden=0 AND q.appointment_at>? AND NOT EXISTS(SELECT 1 FROM task_photos photo WHERE photo.task_id=t.id AND photo.deletion_state='pending'))
             ON CONFLICT(customer_id,client_id) DO NOTHING`).bind(acceptanceId,user.id,clientId,taskId,quoteId,expected,now,taskId,user.id,expected,proId,now,quoteId,proId,now),
             db.prepare("UPDATE tasks SET pro_id=?,status='assigned',accepted_quote_id=? WHERE id=? AND EXISTS(SELECT 1 FROM quote_acceptances WHERE id=?)").bind(proId,quoteId,taskId,acceptanceId),
             db.prepare("INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,kind,quote_id) SELECT ?,?,?,?,'quote_accepted',?,'quote_accepted',? WHERE EXISTS(SELECT 1 FROM quote_acceptances WHERE id=?)").bind(eventId,taskId,proId,user.id,now,quoteId,acceptanceId),

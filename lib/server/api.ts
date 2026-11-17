@@ -18,8 +18,8 @@ import { createSession, currentUser, isAdminSession, providers, upsertIdentity }
 const taskColumns = "t.id,t.customer_id AS customerId,t.pro_id AS proId,t.invited_pro_id AS invitedProId,t.visit_id AS visitId,t.accepted_quote_id AS acceptedQuoteId,t.reservation_expires_at AS reservationExpiresAt,t.replacement_task_id AS replacementTaskId,t.replaces_task_id AS replacesTaskId,t.preferred_time AS preferredTime,t.title,t.description,t.category,t.lat,t.lng,t.area,t.budget,t.status,t.created_at AS createdAt";
 const availabilityPredicate="p.available=1 AND p.availability_updated_at>=strftime('%Y-%m-%dT%H:%M:%fZ','now','-7 days')";
 const profilePublicColumns = `p.id,p.category,p.price_from AS priceFrom,p.lat,p.lng,CASE WHEN ${availabilityPredicate} THEN 1 ELSE 0 END AS available,p.availability_updated_at AS availabilityUpdatedAt,p.service_radius_km AS serviceRadiusKm,
-    COALESCE((SELECT AVG(rating) FROM reviews WHERE pro_id=p.id AND hidden=0),0) AS rating,
-    (SELECT COUNT(*) FROM reviews WHERE pro_id=p.id AND hidden=0) AS reviewCount,
+    COALESCE((SELECT AVG(r.rating) FROM reviews r JOIN tasks reviewed ON reviewed.id=r.task_id WHERE r.pro_id=p.id AND r.hidden=0 AND reviewed.hidden=0 AND reviewed.status='completed'),0) AS rating,
+    (SELECT COUNT(*) FROM reviews r JOIN tasks reviewed ON reviewed.id=r.task_id WHERE r.pro_id=p.id AND r.hidden=0 AND reviewed.hidden=0 AND reviewed.status='completed') AS reviewCount,
     (SELECT COUNT(*) FROM tasks WHERE pro_id=p.id AND status='completed' AND hidden=0) AS completedCount,
     COALESCE((SELECT promoted FROM entitlements WHERE user_id=p.id AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')),0) AS promoted`;
 const profileColumns = `${profilePublicColumns},p.id AS userId,u.name,p.bio,p.area,u.avatar_url AS avatarUrl`;
@@ -148,7 +148,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         const id = profileMatch[1];
         const profile = await db.prepare(`SELECT ${profileColumns} FROM profiles p JOIN users u ON u.id=p.id WHERE p.id=? AND p.hidden=0`).bind(id).first<Profile>();
         if (!profile) throw new ApiError("NOT_FOUND", 404);
-        const reviews = await db.prepare("SELECT r.id,u.name AS authorName,r.rating,r.comment,r.created_at AS createdAt,t.category AS taskTitle FROM reviews r JOIN users u ON u.id=r.author_id JOIN tasks t ON t.id=r.task_id WHERE r.pro_id=? AND r.hidden=0 AND (t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?) ORDER BY r.created_at DESC LIMIT 100").bind(id, actor.id, actor.id).all<Review>();
+        const reviews = await db.prepare("SELECT r.id,u.name AS authorName,r.rating,r.comment,r.created_at AS createdAt,t.category AS taskTitle FROM reviews r JOIN users u ON u.id=r.author_id JOIN tasks t ON t.id=r.task_id WHERE r.pro_id=? AND r.hidden=0 AND t.hidden=0 AND t.status='completed' AND (t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?) ORDER BY r.created_at DESC LIMIT 100").bind(id, actor.id, actor.id).all<Review>();
         const works = await db.prepare("SELECT t.id,c.lat,c.lng,t.category AS taskTitle,t.category,t.completed_at AS completedAt FROM tasks t JOIN checkins c ON c.task_id=t.id WHERE t.pro_id=? AND t.status='completed' AND t.hidden=0 AND t.share_location=1 AND (t.invited_pro_id IS NULL OR t.customer_id=? OR t.invited_pro_id=?) ORDER BY t.completed_at DESC LIMIT 100").bind(id, actor.id, actor.id).all();
         return json({ profile: profileResult(profile), reviews: reviews.results, works: works.results.map(work => ({ ...work, hasCheckin: true, customerConfirmed: true })) });
     }
@@ -280,7 +280,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         if (action === "select") {
             if (task.customerId !== actor.id) throw new ApiError("FORBIDDEN", 403);
             const bidId = textField(input.bidId, 100);
-            const update = db.prepare("UPDATE tasks SET pro_id=(SELECT pro_id FROM bids WHERE id=? AND task_id=?),status='assigned' WHERE id=? AND customer_id=? AND status='open' AND hidden=0 AND (reservation_expires_at IS NULL OR reservation_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) AND EXISTS(SELECT 1 FROM bids b JOIN profiles p ON p.id=b.pro_id WHERE b.id=? AND b.task_id=? AND p.hidden=0 AND (tasks.invited_pro_id IS NULL OR tasks.invited_pro_id=b.pro_id))").bind(bidId, id, id, actor.id, bidId, id);
+            const update = db.prepare("UPDATE tasks SET pro_id=(SELECT pro_id FROM bids WHERE id=? AND task_id=?),status='assigned' WHERE id=? AND customer_id=? AND status='open' AND hidden=0 AND NOT EXISTS(SELECT 1 FROM task_photos photo WHERE photo.task_id=tasks.id AND photo.deletion_state='pending') AND (reservation_expires_at IS NULL OR reservation_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) AND EXISTS(SELECT 1 FROM bids b JOIN profiles p ON p.id=b.pro_id WHERE b.id=? AND b.task_id=? AND p.hidden=0 AND (tasks.invited_pro_id IS NULL OR tasks.invited_pro_id=b.pro_id))").bind(bidId, id, id, actor.id, bidId, id);
             const [result]=await db.batch([update,...taskEventStatements(db,id,actor.id,"task_assigned",now)]);
             if (!result.meta.changes) throw new ApiError("INVALID_STATE", 409);
             return json({ task: await loadTask(db, id, user) });

@@ -15,14 +15,14 @@ test('private device drafts restore with revisions and cannot be overwritten by 
         const first=await f.request('drafts/chat:task1:pro1','GET',undefined,actor.cookie);
         assert.equal(first.status,200);assert.equal(first.headers.get('X-Robots-Tag'),'noindex, nofollow');
         const device=first.headers.get('set-cookie')!.split(';')[0];const cookie=`${actor.cookie}; ${device}`;
-        assert.equal((await f.request('drafts/chat:task1:pro1','POST',{draft:{body:'Private unsent message'},expectedRevision:0},cookie)).status,200);
+        assert.equal((await f.request('drafts/chat:task1:pro1','POST',{draft:{body:'Private unsent message'},expectedRevision:0},cookie,false,{'X-Draft-Owner':actor.user.id})).status,200);
         const restored=await f.request('drafts/chat:task1:pro1','GET',undefined,cookie);
         assert.deepEqual(await restored.json(),{draft:{body:'Private unsent message'},revision:1,updatedAt:(await f.db.prepare('SELECT updated_at FROM user_drafts').first<{updated_at:string}>())!.updated_at});
-        assert.equal((await f.request('drafts/chat:task1:pro1','POST',{draft:{body:'stale'},expectedRevision:0},cookie)).status,409);
+        assert.equal((await f.request('drafts/chat:task1:pro1','POST',{draft:{body:'stale'},expectedRevision:0},cookie,false,{'X-Draft-Owner':actor.user.id})).status,409);
         assert.equal((await (await f.request('drafts/chat:task1:pro1','GET',undefined,`${other.cookie}; ${device}`)).json() as {draft:unknown}).draft,null);
         assert.equal((await (await f.request('drafts/chat:task1:pro1','GET',undefined,actor.cookie)).json() as {draft:unknown}).draft,null);
-        assert.equal((await f.request('drafts/chat:task1:pro1','POST',{draft:null,expectedRevision:1},cookie)).status,200);
-        assert.equal((await f.request('drafts/chat:task1:pro1','POST',{draft:{body:'ABA stale'},expectedRevision:0},cookie)).status,409);
+        assert.equal((await f.request('drafts/chat:task1:pro1','POST',{draft:null,expectedRevision:1},cookie,false,{'X-Draft-Owner':actor.user.id})).status,200);
+        assert.equal((await f.request('drafts/chat:task1:pro1','POST',{draft:{body:'ABA stale'},expectedRevision:0},cookie,false,{'X-Draft-Owner':actor.user.id})).status,409);
         assert.equal((await f.request('drafts/task:new')).status,401);
         assert.equal((await f.request('auth/logout','POST',{},cookie)).status,200);
         assert.equal((await f.db.prepare('SELECT COUNT(*) AS count FROM user_drafts').first<{count:number}>())!.count,0);
