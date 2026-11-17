@@ -1,3 +1,4 @@
+import {putAccountObject} from './account-upload.ts';
 import { ApiError, hash, json, textField } from './core.ts';
 import type { User } from './contracts.ts';
 interface Photo {id:string;taskId:string;uploaderId:string;objectKey:string;name:string;mime:string;size:number;clientId:string|null;deletionState:'active'|'pending'|'deleted'}
@@ -33,7 +34,7 @@ export async function handleTaskPhotos(request:Request,env:Cloudflare.Env,user:U
         const file=await readPhoto(request);const digest=await crypto.subtle.digest('SHA-256',file.bytes);const checksum=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
         const id=await hash(JSON.stringify([user!.id,clientId,taskId,file.name,file.mime,checksum]));const existing=await db.prepare('SELECT id,task_id AS taskId,name,mime,size,deletion_state AS deletionState FROM task_photos WHERE uploader_id=? AND client_id=?').bind(user!.id,clientId).first<{id:string;taskId:string;name:string;mime:string;size:number;deletionState:string}>();
         if(existing){if(existing.deletionState!=='active')throw new ApiError('IDEMPOTENCY_CONFLICT',409);if(existing.id!==id||existing.taskId!==taskId||existing.mime!==file.mime||existing.name!==file.name)throw new ApiError('IDEMPOTENCY_CONFLICT',409);const {taskId:_,deletionState:__,...photo}=existing;if(!await env.BUCKET.get(`task-photo/${id}`)){
-                await env.BUCKET.put(`task-photo/${id}`,file.bytes,{httpMetadata:{contentType:file.mime}});
+                await putAccountObject(env,user!.id,`task-photo/${id}`,file.bytes,{httpMetadata:{contentType:file.mime}});
                 // A repair can outlive deletion. Tombstones prevent key reuse, so
                 // remove any object restored after deletion reserved this identity.
                 const live=await db.prepare("SELECT id FROM task_photos WHERE id=? AND deletion_state='active'").bind(id).first();
@@ -41,7 +42,7 @@ export async function handleTaskPhotos(request:Request,env:Cloudflare.Env,user:U
             }return json({photo:result(photo)});}
         const objectKey=`task-photo/${id}`;const now=new Date().toISOString();
         // Stable object identity makes repeated puts safe; only committed metadata is listed.
-        await env.BUCKET.put(objectKey,file.bytes,{httpMetadata:{contentType:file.mime}});
+        await putAccountObject(env,user!.id,objectKey,file.bytes,{httpMetadata:{contentType:file.mime}});
         let inserted:D1Result;
         try { inserted=await db.prepare(`INSERT INTO task_photos(id,task_id,uploader_id,object_key,name,mime,size,created_at,client_id) SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM task_photos WHERE task_id=? AND deletion_state<>'deleted')<6 AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND customer_id=? AND status='open' AND hidden=0) AND COALESCE((SELECT SUM(size) FROM task_photos WHERE uploader_id=? AND created_at>=? AND deletion_state<>'deleted'),0)+?<=83886080 ON CONFLICT(uploader_id,client_id) DO NOTHING`).bind(id,taskId,user!.id,objectKey,file.name,file.mime,file.size,now,clientId,taskId,taskId,user!.id,user!.id,`${now.slice(0,10)}T00:00:00.000Z`,file.size).run(); }
         catch(error){const committed=await db.prepare('SELECT id FROM task_photos WHERE id=?').bind(id).first().catch(()=>({id}));if(!committed)await env.BUCKET.delete(objectKey);throw error;}

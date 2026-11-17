@@ -1,3 +1,4 @@
+import {putAccountObject} from './account-upload.ts';
 import {ApiError,json,readBody} from './core.ts';
 import type {User} from './contracts.ts';
 import {requireLegalReady,requireConsent,consentStatement} from './legal.ts';
@@ -18,7 +19,7 @@ export async function handlePublication(request:Request,env:Cloudflare.Env,user:
         const now=new Date().toISOString();
         const reserve=await db.prepare(`INSERT INTO public_profiles(pro_id,published,name,bio,city,city_key,updated_at,photo_uploaded_at) VALUES(?,0,'','','','',?,?) ON CONFLICT(pro_id) DO UPDATE SET photo_uploaded_at=excluded.photo_uploaded_at WHERE public_profiles.photo_uploaded_at IS NULL OR public_profiles.photo_uploaded_at<?`).bind(user.id,now,now,new Date(Date.now()-60000).toISOString()).run();
         if(!reserve.meta.changes)throw new ApiError('PHOTO_RATE_LIMIT',429);
-        await env.BUCKET.put(key,file.bytes,{httpMetadata:{contentType:file.mime}});
+        await putAccountObject(env,user.id,key,file.bytes,{httpMetadata:{contentType:file.mime}});
         try{await db.prepare(`INSERT INTO public_profiles(pro_id,published,name,bio,city,city_key,updated_at,photo_key) VALUES(?,0,'','','','',?,?) ON CONFLICT(pro_id) DO UPDATE SET photo_key=excluded.photo_key,photo_url=NULL,updated_at=excluded.updated_at`).bind(user.id,new Date().toISOString(),key).run();}
         catch(error){await env.BUCKET.delete(key);throw error;}
         if(old?.photoKey)await env.BUCKET.delete(old.photoKey).catch(()=>console.error(JSON.stringify({operation:'public_photo.cleanup',code:'DELETE_FAILED'})));

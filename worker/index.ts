@@ -1,3 +1,4 @@
+import {processAccountDeletion} from "../lib/server/account-deletion";
 import {handlePublicDiscovery} from "../lib/server/public-discovery";
 import {publicPhoto} from "../lib/server/publication";
 import { deliverNotifications } from "../lib/server/notifications";
@@ -40,6 +41,9 @@ const worker = {
       };
     }
     const response = await runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx));
+    if(request.method==='POST'&&new URL(request.url).pathname==='/api/account/deletion'&&response.ok){
+      const receipt=response.clone();ctx.waitUntil((async()=>{try{const result=await receipt.json() as {id:string};await processAccountDeletion(env,result.id);}catch{console.error(JSON.stringify({operation:'account.erase',code:'ACCOUNT_ERASE_FAILED'}));}})());
+    }
     if (request.method !== "GET" && response.ok && env.DB) ctx.waitUntil(deliverNotifications(env).catch(() => { console.error(JSON.stringify({operation:"push.dispatch",code:"PUSH_DISPATCH_FAILED"})); }));
     const url=new URL(request.url);
     if(url.pathname==='/admin'||url.pathname.startsWith('/api/')||url.pathname.startsWith('/auth/')||url.pathname.includes('with-chatgpt')||(url.pathname==='/'&&url.search)){

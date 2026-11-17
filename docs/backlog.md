@@ -10,22 +10,21 @@
 
 ## Product follow-ups
 
-- Connect a payment processor and verified idempotent webhook only for promotion and extra daily replies. There is no fake purchase or client-side grant. Keep organic distance/review ranking independent of promotion.
 - Public portfolio uploads, editing tasks and full address selection. Explicit service radius, preferred time, city search and pre-bid task photos are implemented; exact private addresses stay in participant conversations.
 - Verify opt-in Web Push delivery on actual iOS/Android devices. Browser subscription and encrypted delivery/outbox are implemented; OS permissions and background behavior still require device QA.
-- Pagination, viewport queries/clustering and richer geographical matching once the bounded pilot exceeds the current response limits (200 professionals / 100 tasks / 100 reviews; chat history pages 100 messages). Current finder filters by spherical radius and sorts before the server limit; it still needs pagination and map viewport clustering at scale. No routing or live tracking.
-- Favorites/repeat orders and structured preparation checklists. Private chat photos/receipts, accepted itemized quotes and lifecycle notification events are implemented.
+- Measure search query latency and candidate counts before adding aggregate caches or a dedicated spatial index. Keyset pagination, viewport filters, bounded marker clustering and supporting indexes are implemented. Rankings remain live, not snapshot-isolated.
+- Structured preparation checklists. Favorites and editable repeat-order invitations are implemented; private chat photos/receipts, accepted quotes and lifecycle notification events are implemented.
 - Bid editing and optional withdrawal without quota refunds. Current resubmission is idempotent and returns the existing offer.
 - Measure suitable-response rate, time to agreement, confirmed completion rate, repeat users, and actual travel/acquisition savings. Do not infer savings from registrations alone.
 
 ## Verification limits
 
-Automated tests cover SQL/auth boundaries and localisation. A loopback-only HTTP smoke script checks the real Worker/D1 task lifecycle. Native Chrome checks covered discovery, category/map sync, login and task publication. Responsive CSS and installable PWA assets are implemented. Native Chrome desktop verification covered discovery, language switching, login and task publication. Device emulation was blocked when the computer-use session stopped due to its current-URL restriction; physical mobile-device QA and live external OAuth accounts remain to be tested. Native Expo delivery is a subsequent release described in docs/mobile.md.
+Automated tests cover SQL/auth boundaries and localisation. A loopback-only HTTP smoke script checks the real Worker/D1 task lifecycle. Native Chrome checks covered discovery, category/map sync, login and task publication. Responsive CSS and installable PWA assets are implemented. Native Chrome desktop verification covered discovery, language switching, login and task publication. Device emulation was blocked when the computer-use session stopped due to its current-URL restriction; physical mobile-device QA and live external OAuth accounts remain to be tested. An iPhone16e/iOS26 Safari simulator run now covers discovery, denial of location, paging40→80, local test login and saved-list filtering. Further simulator checks were interrupted by CUA window loss; physical devices remain unverified. Native Expo delivery is a subsequent release described in docs/mobile.md.
 
 ## Before admitting real users on RU infrastructure
 
 - Owner chooses operator (physical person/IP), supplies real details, verifies RKN notification, legal bases, processors, physical RU locations, cross-border flows, retention and incident/remediation processes. LEGAL_READY remains false until these are resolved; code is not a legal certification.
-- Execute full account-access/deletion procedures, including conversation participants, contractor copies, retention holds and backup lifecycle; current UI records a request and withdraws publication, it does not claim erasure completed.
+- Account deletion in active storage is implemented with blocked-active-work checks, session revocation, PII cleanup, resumable file cleanup, upload reservations and administrative holds. Define and execute necessary evidence retention, contractor/backup cleanup and deletion-ledger replay after restore; active-storage completion does not certify external erasure.
 - Verify actual HTTPS/DNS, OAuth and SMTP on the purchased/approved server. None exists yet; no purchase/send was authorized/executed.
 - Third-party crawling requires source terms/license/processing basis and allowed fields; Zoon could not be verified. Only owner-provided own-file imports are implemented. There are no scraped ad-consent records.
 - Real-device QA for new legal/import/subscription forms remains pending.

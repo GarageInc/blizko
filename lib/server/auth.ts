@@ -24,7 +24,7 @@ export async function currentUser(request: Request, env: Cloudflare.Env, develop
     const db = database(env);
     const token = readCookie(request, "blizko_session");
     if (token) {
-        const user = await db.prepare("SELECT u.id, u.name, u.role, u.avatar_url AS avatarUrl FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?").bind(await hash(token), new Date().toISOString()).first<User>();
+        const user = await db.prepare("SELECT u.id, u.name, u.role, u.avatar_url AS avatarUrl FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.account_state='active'").bind(await hash(token), new Date().toISOString()).first<User>();
         if (user) return user;
     }
     if(env.RUNTIME_KIND==='node')return null;
@@ -34,21 +34,25 @@ export async function currentUser(request: Request, env: Cloudflare.Env, develop
     if (!subject || subject.length > 256) return null;
     // During a closed launch, trusted gateway users may access an existing account
     // for their rights; never create one from these headers until collection is ready.
-    if(!isLocalDevelopment(request,development)&&!legalReadiness(env).ready)return db.prepare("SELECT u.id,u.name,u.role,u.avatar_url AS avatarUrl FROM users u JOIN oauth_accounts a ON a.user_id=u.id WHERE a.provider='chatgpt' AND a.subject=?").bind(subject).first<User>();
+    if(!isLocalDevelopment(request,development)&&!legalReadiness(env).ready)return db.prepare("SELECT u.id,u.name,u.role,u.avatar_url AS avatarUrl FROM users u JOIN oauth_accounts a ON a.user_id=u.id WHERE a.provider='chatgpt' AND a.subject=? AND u.account_state='active'").bind(subject).first<User>();
     let name = request.headers.get("oai-authenticated-user-full-name") ?? "ChatGPT user";
     if (request.headers.get("oai-authenticated-user-full-name-encoding") === "percent-encoded-utf-8") {
         try { name = decodeURIComponent(name); } catch { name = "ChatGPT user"; }
     }
-    return upsertIdentity(db, "chatgpt", subject, name.slice(0, 100), null);
+    try{return await upsertIdentity(db, "chatgpt", subject, name.slice(0, 100), null);}
+    catch(error){if(error instanceof ApiError&&error.code==="ACCOUNT_DELETED")return null;throw error;}
 }
 export async function upsertIdentity(db: D1Database, provider: string, subject: string, name: string, avatarUrl: string | null): Promise<User> {
     // Deterministic provider-scoped identity prevents concurrent first-login duplication. Never merge by email.
-    const id = `u_${await hash(`${provider}:${subject}`)}`;
+    const digest=await hash(`${provider}:${subject}`),id=`u_${digest}`;
+    const deleted=await db.prepare("SELECT 1 FROM deleted_identities WHERE provider=? AND subject_hash=? UNION ALL SELECT 1 FROM users WHERE id=? AND account_state<>'active' LIMIT 1").bind(provider,digest,id).first();
+    if(deleted)throw new ApiError('ACCOUNT_DELETED',403);
     await db.batch([
         db.prepare("INSERT INTO users(id,name,role,avatar_url,created_at) VALUES(?,?,'customer',?,?) ON CONFLICT(id) DO NOTHING").bind(id, name, avatarUrl, new Date().toISOString()),
         db.prepare("INSERT INTO oauth_accounts(id,user_id,provider,subject) VALUES(?,?,?,?) ON CONFLICT(provider,subject) DO NOTHING").bind(crypto.randomUUID(), id, provider, subject),
     ]);
-    return (await db.prepare("SELECT id,name,role,avatar_url AS avatarUrl FROM users WHERE id=?").bind(id).first<User>())!;
+    const user=await db.prepare("SELECT id,name,role,avatar_url AS avatarUrl FROM users WHERE id=? AND account_state='active'").bind(id).first<User>();
+    if(!user)throw new ApiError("ACCOUNT_DELETED",403);return user;
 }
 export async function isAdminSession(request: Request, env: Cloudflare.Env, user: User | null) {
     const email = env.ADMIN_GOOGLE_EMAIL?.trim().toLowerCase();

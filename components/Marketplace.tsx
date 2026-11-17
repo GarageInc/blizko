@@ -33,6 +33,7 @@ import { createExampleCatalog, shouldShowExampleCatalog } from "../lib/client/ex
 import { exampleWords } from "../lib/client/example-text";
 import { discoveryWords, taskSuggestions } from "../lib/client/discovery-text";
 import { useAppRoute } from "../lib/client/use-app-route";
+import {growthWords} from "../lib/client/growth-text";
 import PublicProfileSettings from "./PublicProfileSettings";
 import type {PhotoDraftStore} from "./TaskPhotos";
 import { notificationPath } from "../lib/client/mobile-navigation";
@@ -105,6 +106,11 @@ export default function Marketplace() {
         de: { filters: "Filter", create: "Erstellen", profile: "Profil", hideDemo: "Ausblenden", demo: "Beispiele zum Entdecken" },
     }[lang];
     const t = dictionaries[lang];
+    const growth=growthWords[lang];
+    const [favoriteIds,setFavoriteIds]=useState<string[]>([]),[onlyFavorites,setOnlyFavorites]=useState(false),[favoriteBusy,setFavoriteBusy]=useState<string|null>(null);
+    const [profilesCursor,setProfilesCursor]=useState<string|null>(null),[profilesMoreBusy,setProfilesMoreBusy]=useState(false),[profilesMoreError,setProfilesMoreError]=useState(false);
+    const profilesMoreLock=useRef(false),favoriteLock=useRef(false),favoriteVersion=useRef(0);
+    const profilesQuery=useRef(""),profilesGeneration=useRef(0);
     const u = uxWords[lang];
     const d = discoveryWords[lang];
     const examples = exampleWords[lang];
@@ -160,7 +166,8 @@ export default function Marketplace() {
         {},
     );
     const taskDrafts = useRef<TaskDrafts>(new Map());
-    const [mapPoint,setMapPoint]=useState<{lat:number;lng:number}|null>(null);
+    const [mapPoint,setMapPoint]=useState<{lat:number;lng:number;west?:number;south?:number;east?:number;north?:number}|null>(null);
+    const [searchViewport,setSearchViewport]=useState<typeof mapPoint>(null);
     const [unread,setUnread]=useState(0);
     const [taskLocked,setTaskLocked]=useState(false);
     const pendingTask=useRef<{fingerprint:string;clientId:string}|null>(null);
@@ -243,6 +250,8 @@ export default function Marketplace() {
     );
     const [selected, setSelected] = useState<string | null>(null);
     const [reviews, setReviews] = useState<Review[]>([]);
+    const [reviewsCursor,setReviewsCursor]=useState<string|null>(null),[worksCursor,setWorksCursor]=useState<string|null>(null),[detailMoreBusy,setDetailMoreBusy]=useState(false);
+    const detailMoreLock=useRef(false),selectedDetailRef=useRef(selected);selectedDetailRef.current=selected;
     const [works, setWorks] = useState<WorkPoint[]>([]);
     const mobileView = route.view;
     const setMobileView = (view: "map" | "list") => navigate({ view });
@@ -303,7 +312,7 @@ export default function Marketplace() {
         }
     }, []);
     const loadProfiles = useCallback(async () => {
-        const current = profileGate.current.begin();
+        const current = profileGate.current.begin();profilesGeneration.current++;
         setExamplesLoaded(false);
         setLoadError("");
         try {
@@ -311,15 +320,19 @@ export default function Marketplace() {
                 lat: String(center[0]),
                 lng: String(center[1]),
                 radiusKm: String(route.radiusKm),
-                sort,
+                sort,limit:"40",
             });
+            if(searchViewport&&searchViewport.lat===center[0]&&searchViewport.lng===center[1])for(const key of ["west","south","east","north"] as const)if(searchViewport[key]!==undefined)params.set(key,String(searchViewport[key]));
             if (search.trim()) params.set("q", search.trim());
             if (category !== "all") params.set("category", category);
             if (onlyAvailable) params.set("available", "true");
             if (onlyVerified) params.set("verified", "true");
-            const r = await api<{ profiles: Profile[]; }>(`/profiles?${params}`);
+            if(onlyFavorites)params.set("favorites","true");
+            profilesQuery.current=params.toString();
+            setProfilesCursor(null);setProfilesMoreError(false);
+            const r = await api<{ profiles: Profile[];nextCursor:string|null }>(`/profiles?${params}`);
             if (current()) {
-                setProfiles(r.profiles);
+                setProfiles(r.profiles);setProfilesCursor(r.nextCursor);
                 setExamplesLoaded(true);
             }
         } catch (e) {
@@ -337,7 +350,32 @@ export default function Marketplace() {
         sort,
         me.user?.id,
         search,
+        onlyFavorites,searchViewport,
     ]);
+    useEffect(()=>{
+        let active=true;const version=++favoriteVersion.current;setFavoriteIds([]);setOnlyFavorites(false);
+        if(me.user)void api<{ids:string[]}>('/favorites').then(result=>{if(active&&favoriteVersion.current===version)setFavoriteIds(result.ids);}).catch(()=>{});
+        return()=>{active=false;};
+    },[me.user?.id]);
+    async function toggleFavorite(id:string){
+        if(!me.user){requireAuth('login');return;}
+        if(favoriteLock.current)return;favoriteLock.current=true;favoriteVersion.current++;const actor=me.user.id,was=favoriteIds.includes(id);setFavoriteBusy(id);
+        try{await api(`/favorites/${id}`,{method:was?'DELETE':'POST',body:'{}',headers:{'X-Action-Owner':actor}});if(actorRef.current!==actor)return;setFavoriteIds(ids=>was?ids.filter(value=>value!==id):[...ids,id]);if(onlyFavorites)void loadProfiles();}
+        catch{if(actorRef.current===actor)notify(growth.retry);}finally{favoriteLock.current=false;setFavoriteBusy(null);}
+    }
+    async function moreProfiles(){
+        if(!profilesCursor||profilesMoreLock.current)return;
+        profilesMoreLock.current=true;setProfilesMoreBusy(true);setProfilesMoreError(false);
+        const query=profilesQuery.current,actor=me.user?.id,generation=profilesGeneration.current;const params=new URLSearchParams(query);params.set('cursor',profilesCursor);
+        try{const result=await api<{profiles:Profile[];nextCursor:string|null}>(`/profiles?${params}`);if(profilesGeneration.current!==generation||profilesQuery.current!==query||actorRef.current!==actor)return;setProfiles(previous=>[...new Map([...previous,...result.profiles].map(profile=>[profile.id,profile])).values()]);setProfilesCursor(result.nextCursor);}
+        catch{if(profilesGeneration.current===generation&&profilesQuery.current===query&&actorRef.current===actor)setProfilesMoreError(true);}finally{profilesMoreLock.current=false;setProfilesMoreBusy(false);}
+    }
+    async function repeatOrder(task:import('../lib/server/contracts').Task){
+        if(Object.keys(taskDraft).length&&!window.confirm(lang==='ru'?'Заменить несохранённый черновик новым заказом?':lang==='de'?'Ungespeicherten Entwurf ersetzen?':'Replace the unsaved draft?'))return;
+        const actor=me.user?.id;
+        try{const result=await api<{draft:{title:string;description:string;category:Category;area:string;lat:number;lng:number;invitedProId:string}}>(`/tasks/${task.id}/reorder`);if(actorRef.current!==actor)return;pendingTask.current=null;setTaskLocked(false);setJoinedVisit(null);setPendingVisitId(null);setTaskDraft({title:result.draft.title,description:result.draft.description,category:result.draft.category,area:result.draft.area,pointLat:String(result.draft.lat),pointLng:String(result.draft.lng)});setInvitedProId(result.draft.invitedProId);notify(growth.priceNote);navigate({tab:'pros',dialog:'create',task:null,pro:null});}
+        catch{if(actorRef.current===actor)notify(growth.retry);}
+    }
     useEffect(() => {
         void loadProfiles();
     }, [loadProfiles]);
@@ -403,7 +441,7 @@ export default function Marketplace() {
     useEffect(() => {
         setFormError("");
     }, [modal]);
-    const exampleMode = shouldShowExampleCatalog({ loaded: examplesLoaded, failed: Boolean(loadError), realCount: profiles.length, enabled: examplesEnabled });
+    const exampleMode = !onlyFavorites && shouldShowExampleCatalog({ loaded: examplesLoaded, failed: Boolean(loadError), realCount: profiles.length, enabled: examplesEnabled });
     const exampleCatalog = useMemo(() => createExampleCatalog(center, lang, exampleSeed), [center[0], center[1], lang, exampleSeed]);
     const catalogProfiles = useMemo(() => exampleMode ? exampleCatalog.map((entry) => entry.profile) : profiles, [exampleMode, exampleCatalog, profiles]);
     const selectedExample = exampleMode ? exampleCatalog.find((entry) => entry.profile.id === selected) : undefined;
@@ -460,7 +498,7 @@ export default function Marketplace() {
             ? visibleProfile(detailProfile, Boolean(me.user), lang)
             : allProfiles.find((p) => p.id === selected) || null;
     useEffect(() => {
-        setReviews([]);
+        setReviews([]);setReviewsCursor(null);setWorksCursor(null);
         setWorks([]);
         setDetailProfile(null);
         setDetailLoading(Boolean(selected));
@@ -487,14 +525,14 @@ export default function Marketplace() {
             };
         }
         let stale = false;
-        api<{ profile: Profile; reviews: Review[]; works: WorkPoint[]; }>(
-            `/profiles/${encodeURIComponent(selected)}`,
+        api<{ profile: Profile; reviews: Review[]; works: WorkPoint[]; reviewsPage:{nextCursor:string|null};worksPage:{nextCursor:string|null} }>(
+            `/profiles/${encodeURIComponent(selected)}?reviewsLimit=20&worksLimit=20`,
         )
             .then((r) => {
                 if (!stale) {
                     setDetailProfile(r.profile);
                     setDetailLoading(false);
-                    setReviews(r.reviews);
+                    setReviews(r.reviews);setReviewsCursor(r.reviewsPage.nextCursor);setWorksCursor(r.worksPage.nextCursor);
                     setWorks(r.works || []);
                 }
             })
@@ -507,7 +545,15 @@ export default function Marketplace() {
         return () => {
             stale = true;
         };
-    }, [selected, t, notify, profiles, me.user?.id]);
+    }, [selected, t, notify, me.user?.id]);
+    async function moreProfileDetail(kind:'reviews'|'works'){
+        const cursor=kind==='reviews'?reviewsCursor:worksCursor,id=selected,actor=me.user?.id;
+        if(!cursor||!id||!actor||detailMoreLock.current)return;detailMoreLock.current=true;setDetailMoreBusy(true);
+        try{const result=await api<{reviews:Review[];works:WorkPoint[];reviewsPage:{nextCursor:string|null};worksPage:{nextCursor:string|null}}>(`/profiles/${encodeURIComponent(id)}?reviewsLimit=20&worksLimit=20&${kind}Cursor=${encodeURIComponent(cursor)}`);if(selectedDetailRef.current!==id||actorRef.current!==actor)return;
+            if(kind==='reviews'){setReviews(previous=>[...new Map([...previous,...result.reviews].map(item=>[item.id,item])).values()]);setReviewsCursor(result.reviewsPage.nextCursor);}
+            else{setWorks(previous=>[...new Map([...previous,...result.works].map(item=>[item.id,item])).values()]);setWorksCursor(result.worksPage.nextCursor);}
+        }catch{if(selectedDetailRef.current===id&&actorRef.current===actor)notify(growth.retry);}finally{detailMoreLock.current=false;setDetailMoreBusy(false);}
+    }
     function switchLanguage(next: Lang) {
         setLang(next);
         try {
@@ -1278,6 +1324,7 @@ export default function Marketplace() {
                                                             : t.busy}
                                                     </span>
                                                 </div>
+                                                {!p.demonstration&&<button type="button" className="text-button favorite-button" aria-pressed={favoriteIds.includes(p.id)} disabled={favoriteBusy===p.id} onClick={event=>{event.stopPropagation();void toggleFavorite(p.id);}}>{favoriteIds.includes(p.id)?'♥':'♡'} {favoriteIds.includes(p.id)?growth.unsave:growth.save}</button>}
                                                 <div className="pro-card-bottom">
                                                     <span className="confirmed-mini">
                                                         <Icon
@@ -1330,6 +1377,11 @@ export default function Marketplace() {
                                                 </button>
                                         </div>
                                     )}
+                                </div>
+                                <div className="pagination-controls" aria-live="polite">
+                                    <span>{growth.loaded}: {shown.length}</span>
+                                    <button type="button" className="outline-button" aria-pressed={onlyFavorites} onClick={()=>{if(!me.user){requireAuth('login');return;}setOnlyFavorites(value=>!value);}}>{growth.favorites}</button>
+                                    {profilesCursor&&!exampleMode&&<button className="outline-button" disabled={profilesMoreBusy} onClick={()=>void moreProfiles()}>{profilesMoreError?growth.retry:growth.more}</button>}
                                 </div>
                                 <div className="results-foot">
                                     <Icon name="shield" size={19} />
@@ -1388,7 +1440,7 @@ export default function Marketplace() {
                                     works={mapWorks}
 
                                 />
-                                {mapPoint && <button className="search-here-button" onClick={()=>{navigate({lat:mapPoint.lat,lng:mapPoint.lng,district:-1,areaLabel:""},true);setMapPoint(null);}}>{words.here} · {route.radiusKm} km</button>}
+                                {mapPoint && <button className="search-here-button" onClick={()=>{setSearchViewport(mapPoint);navigate({lat:mapPoint.lat,lng:mapPoint.lng,district:-1,areaLabel:""},true);setMapPoint(null);}}>{words.here} · {route.radiusKm} km</button>}
                                 <button
                                     className="locate-button"
                                     onClick={() => locate()}
@@ -1425,6 +1477,7 @@ export default function Marketplace() {
                             void loadProfiles();
                         }}
                         refreshKey={taskRefresh}
+                        onRepeat={repeatOrder}
                         drafts={taskDrafts.current}
                         selectedTaskId={route.task}
                         onSelectTask={(task) =>
@@ -2014,6 +2067,7 @@ export default function Marketplace() {
                             </span>
                             <h2>{selectedProfile.name}</h2>
                             <p className="muted">{u.guestArea}</p>
+                            <button className="outline-button" type="button" disabled={favoriteBusy===selectedProfile.id} aria-pressed={favoriteIds.includes(selectedProfile.id)} onClick={()=>void toggleFavorite(selectedProfile.id)}>{favoriteIds.includes(selectedProfile.id)?growth.unsave:growth.save}</button>
                             <div className="profile-stats">
                                 <div>
                                     <strong>
@@ -2186,6 +2240,7 @@ export default function Marketplace() {
                                         </li>
                                     )}
                                 </ul>
+                                {worksCursor&&<button type="button" className="outline-button" disabled={detailMoreBusy} onClick={()=>void moreProfileDetail('works')}>{growth.more}</button>}
                                 <div className="section-inline">
                                     <h3>{t.review}</h3>
                                     <span className="count">
@@ -2228,6 +2283,7 @@ export default function Marketplace() {
                                 ) : (
                                     <p className="muted">{t.noReviews}</p>
                                 )}
+                                {reviewsCursor&&<button type="button" className="outline-button" disabled={detailMoreBusy} onClick={()=>void moreProfileDetail('reviews')}>{growth.more}</button>}
                                 <div className="notice">
                                     <Icon name="shield" />
                                     {t.proofNote}
