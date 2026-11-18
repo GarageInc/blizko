@@ -1,0 +1,116 @@
+import {appendFileSync} from 'node:fs';
+import {join} from 'node:path';
+// Explicit supported router contracts. Only templates/method/status reach the report.
+// No query values, concrete IDs, cookies, bodies or provider tokens are recorded.
+const contracts=`
+GET me
+GET auth/providers
+POST auth/demo
+POST auth/logout
+GET locations
+GET profiles
+GET profiles/:id
+GET profiles/:id/portfolio
+GET profile
+PATCH profile
+GET profile/neighborhood
+GET profile/publication
+PATCH profile/publication
+POST profile/publication/photo
+GET profile/portfolio
+POST profile/portfolio
+GET portfolio-photos/:id
+DELETE portfolio-photos/:id
+GET tasks
+POST tasks
+GET tasks/:id
+PATCH tasks/:id
+GET tasks/:id/reorder
+POST tasks/:id/bids
+PATCH tasks/:id/bid
+DELETE tasks/:id/bid
+POST tasks/:id/select
+POST tasks/:id/replace
+POST tasks/:id/cancel
+POST tasks/:id/decline
+POST tasks/:id/complete
+POST tasks/:id/confirm
+POST tasks/:id/dispute
+POST tasks/:id/review
+POST tasks/:id/messages
+POST tasks/:id/checkin
+DELETE tasks/:id/checkin
+PATCH tasks/:id/location-consent
+GET tasks/:id/photos
+POST tasks/:id/photos
+GET task-photos/:id
+DELETE task-photos/:id
+POST reports
+GET admin/pilot
+GET admin/users
+GET admin/users/:id
+GET admin/disputes
+PATCH admin/disputes/:id
+GET admin/reports
+PATCH admin/reports/:id
+GET favorites
+POST favorites/:id
+DELETE favorites/:id
+GET visits
+POST visits
+PATCH visits/:id
+GET chats
+GET chats/:task/:pro
+POST chats/:task/:pro/messages
+POST chats/:task/:pro/attachments
+POST chats/:task/:pro/read
+POST chats/:task/:pro/quotes
+POST chats/:task/:pro/quotes/:quote/accept
+GET attachments/:id
+GET drafts/:context
+POST drafts/:context
+GET notifications
+POST notifications/read
+POST notifications/subscriptions
+DELETE notifications/subscriptions
+GET legal/config
+GET legal/consents
+DELETE legal/consents/:id
+GET legal/export
+GET legal/requests
+POST legal/requests
+GET legal/admin/requests
+GET profile/imports
+POST profile/imports
+DELETE profile/imports/:id
+POST profile/imports/:id/apply
+GET account/deletion
+POST account/deletion
+GET account/deletion/:id
+GET legal/admin/deletions
+POST legal/admin/deletions/:id
+GET mobile/auth/start
+POST mobile/auth/exchange
+POST mobile/auth/refresh
+POST mobile/auth/logout
+GET email/subscriptions/config
+POST email/subscriptions
+POST email/confirm
+POST email/unsubscribe
+GET email/admin/audience
+GET email/admin/campaigns
+POST email/admin/campaigns
+GET analytics/config
+POST analytics/journeys
+DELETE analytics/journeys
+POST analytics/journeys/end
+POST analytics/events
+GET analytics/admin/events
+`;
+export const apiContracts=contracts.trim().split('\n').map(line=>{const [method,path]=line.split(' ');return {method,path,pattern:new RegExp('^'+path.replace(/:[^/]+/g,'[^/]+')+'$')};});
+export function recordApiCase(path:string,method:string,status:number){
+ const directory=process.env.BLIZKO_API_COVERAGE_DIR;if(!directory)return;
+ const route=path.split('?')[0].replace(/^\/api\//,'').replace(/\/$/,'');
+ const contract=apiContracts.find(item=>item.method===method&&item.pattern.test(route));
+ if(contract)appendFileSync(join(directory,`${process.pid}.jsonl`),JSON.stringify({method,path:contract.path,status})+'\n',{mode:0o600});
+}

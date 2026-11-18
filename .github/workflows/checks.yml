@@ -15,12 +15,14 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
-      - run: npm run test:runtime
+      - run: npm run test:api:3
       - run: npm run build
       - run: npm run typecheck
       - run: npm run build:node
-      - run: node --experimental-strip-types scripts/smoke-analytics.mjs
+      - run: |
+          for attempt in 1 2 3; do
+            node --experimental-strip-types scripts/smoke-analytics.mjs || exit 1
+          done
       - run: npm run typecheck
       # Exercise Next → Vinext as well as Vinext → Next type generation.
       - run: npm run build
@@ -43,5 +45,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
+      - run: |
+          for attempt in 1 2 3; do
+            npm test || exit 1
+          done
       - run: npm run export:apps

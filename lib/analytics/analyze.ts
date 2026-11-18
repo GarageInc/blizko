@@ -22,7 +22,13 @@ export function analyzeFunnel(data:{events:unknown[];truncated?:boolean}){
         }
     }
     let unreliableIntervals=0;
-    for(const list of journeys.values()){
+    const serverLast=new Map<string,number>();
+    for(const journey of journeys.values()){
+        // Client sequence reserves result slots at request start. It is not a
+        // completion clock: keep authoritative results in their own lane.
+        const server=journey.filter(row=>row.source==='server').sort((a,b)=>Date.parse(a.occurred_at)-Date.parse(b.occurred_at)||a.event_id.localeCompare(b.event_id));
+        const latest=server.at(-1);if(latest){const key=JSON.stringify([latest.event,latest.outcome]);serverLast.set(key,(serverLast.get(key)??0)+1);}
+        const list=journey.filter(row=>row.source==='client');if(!list.length)continue;
         list.sort((a,b)=>a.sequence-b.sequence||a.event_id.localeCompare(b.event_id));const final=list.at(-1)!,content=[...list].reverse().find(row=>row.event!=='navigation_back')??final;
         const key=JSON.stringify([content.event,final.event==='navigation_back'?'explicit_back':final.outcome]);last.set(key,(last.get(key)??0)+1);
         for(let i=1;i<list.length;i++){
@@ -32,14 +38,16 @@ export function analyzeFunnel(data:{events:unknown[];truncated?:boolean}){
             if(gap>=0&&gap<=30*60000){const values=timings.get(key)??[];values.push(gap);timings.set(key,values);}else unreliableIntervals++;
         }
     }
-    return {report_schema:1,coverage:{accepted_events:rows.length,ignored_records:ignored,duplicate_events:duplicates,journeys:journeys.size,truncated:Boolean(data.truncated),unreliable_received_time_intervals:unreliableIntervals},
+    return {report_schema:2,coverage:{accepted_events:rows.length,ignored_records:ignored,duplicate_events:duplicates,journeys:journeys.size,truncated:Boolean(data.truncated),unreliable_received_time_intervals:unreliableIntervals},
         events:[...eventCounts].map(([key,count])=>{const [event,outcome,source,reason]=JSON.parse(key);return {event,outcome,source,reason,count};}),
         confirmed_actions:[...confirmations].map(([event,actions])=>({event,count:actions.size})),
         cohorts:[...cohorts].map(([key,values])=>{const [release,language,device_class]=JSON.parse(key);return {release,language,device_class,journeys:values.size};}),
+        last_observed_server_results:[...serverLast].map(([key,journeys])=>{const [event,outcome]=JSON.parse(key);return {event,outcome,journeys};}),
         last_observed_candidates:[...last].map(([key,journeys])=>{const [event,last_outcome]=JSON.parse(key);return {event,last_outcome,journeys};}),
         observed_transitions:[...transitions].map(([key,values])=>{const [from,from_outcome,from_source,to,to_outcome,to_source]=JSON.parse(key),samples=(timings.get(key)??[]).sort((a,b)=>a-b),denominator=stepJourneys.get(JSON.stringify([from,from_outcome,from_source]))!.size;return {from,from_outcome,from_source,to,to_outcome,to_source,journeys:values.size,from_journeys:denominator,observed_transition_rate:Math.round(values.size/denominator*10000)/10000,p50_received_gap_ms:samples.length?samples[Math.floor((samples.length-1)*.5)]:null};}),
         interpretation:[
             'Journeys are temporary opted-in sessions, not unique people. This is a selected sample, not all traffic.',
+            'Last observed candidates and observed transitions describe the client lane only; server outcomes are reported separately. Reserved sequence slots do not establish completion order.',
             'Last observed candidates are not proven abandonment or causes. Later/offline/blocked events may be absent.',
             'Observed transition rates use opted-in journeys with the source step as denominator; outgoing rates are non-exclusive, not a causal conversion estimate.',
             'Only server-confirmed successes are business outcomes. A later network failure does not undo a confirmed success.',

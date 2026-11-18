@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {fixture} from './server-fixture.ts';
-import {handleApi} from '../lib/server/api.ts';
+import {handleApi} from './server-fixture.ts';
 import {cleanupPendingTaskPhotos} from '../lib/server/task-photos.ts';
 
 for(const identical of [false,true])test(`concurrent chat retry ${identical?'keeps one identical message':'rejects changed content'}`,async()=>{

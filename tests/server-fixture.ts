@@ -1,8 +1,15 @@
+import {recordApiCase} from './api-route-manifest.ts';
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { handleApi } from "../lib/server/api.ts";
+import { handleApi as serverHandleApi } from "../lib/server/api.ts";
 import { createSession, upsertIdentity } from "../lib/server/auth.ts";
+
+// Test-only route coverage includes binary/direct API calls without recording payloads.
+export async function handleApi(...args:Parameters<typeof serverHandleApi>){
+    const response=await serverHandleApi(...args);
+    recordApiCase(new URL(args[0].url).pathname,args[0].method,response.status);return response;
+}
 
 // Execute the generated production migrations and production SQL, not a fake domain implementation.
 export function fixture() {
@@ -31,7 +38,8 @@ export function fixture() {
         if(method==='POST'&&body&&typeof body==='object'&&/^tasks\/[^/]+\/(bids|select)$/.test(path)){
             const input=body as Record<string,unknown>;body={...input,...(path.endsWith('/bids')?{expectedTaskRevision:input.expectedTaskRevision??sqlite.prepare('SELECT revision FROM tasks WHERE id=?').get(path.split('/')[1])?.revision}:{expectedBidRevision:input.expectedBidRevision??sqlite.prepare('SELECT revision FROM bids WHERE id=?').get(String(input.bidId))?.revision})};
         }
-        return handleApi(new Request(`http://localhost/api/${path}`, { method, headers: { "Content-Type": "application/json", Origin: "http://localhost", ...(cookie ? { Cookie: cookie } : {}), ...extraHeaders }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, development);
+        const response=await handleApi(new Request(`http://localhost/api/${path}`, { method, headers: { "Content-Type": "application/json", Origin: "http://localhost", ...(cookie ? { Cookie: cookie } : {}), ...extraHeaders }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, development);
+        return response;
     }
     async function identity(subject: string) {
         const user = await upsertIdentity(db, "test", subject, subject, null);

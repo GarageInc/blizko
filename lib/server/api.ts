@@ -490,19 +490,26 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
             console.info(JSON.stringify({ operation: "resolve_dispute", requestId, actorId: actor.id, taskId: id, resolution: input.resolution }));
             return json({ id, status });
         }
-        if (path === "admin/reports" && method === "GET") return json({ reports: (await db.prepare("SELECT id,reporter_id AS reporterId,target_type AS targetType,target_id AS targetId,reason,status,created_at AS createdAt FROM reports ORDER BY created_at DESC LIMIT 100").all()).results });
+        if (path === "admin/reports" && method === "GET") {
+            const status=url.searchParams.get('status')??'open';
+            if(!['open','actioned','dismissed','all'].includes(status))throw new ApiError('INVALID_INPUT');
+            const page=await pagination(url,actor.id,[{column:'created_at',key:'createdAt',direction:'DESC',type:'string'},{column:'id',key:'id',direction:'DESC',type:'string'}],100);
+            const where=[...(status==='all'?[]:['status=?']),...(page.predicate?[page.predicate]:[])];
+            const rows=await db.prepare(`SELECT id,reporter_id AS reporterId,target_type AS targetType,target_id AS targetId,reason,status,created_at AS createdAt FROM reports ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY ${page.orderBy} LIMIT ?`).bind(...(status==='all'?[]:[status]),...page.bindings,page.limit+1).all();
+            const {items,...metadata}=page.finish(rows.results);return json({reports:items,...metadata});
+        }
         const reportMatch = path.match(/^admin\/reports\/([^/]+)$/);
         if (reportMatch && method === "PATCH") {
             const input = await readBody(request); if (input.resolution !== "dismiss" && input.resolution !== "hide") throw new ApiError("INVALID_INPUT");
-            const report = await db.prepare("SELECT target_type AS targetType,target_id AS targetId FROM reports WHERE id=? AND status='open'").bind(reportMatch[1]).first<{ targetType: string; targetId: string }>();
-            if (!report) throw new ApiError("NOT_FOUND", 404);
+            const report = await db.prepare("SELECT target_type AS targetType,target_id AS targetId,status FROM reports WHERE id=?").bind(reportMatch[1]).first<{ targetType: string; targetId: string;status:string }>();
+            if (!report) throw new ApiError("NOT_FOUND", 404);if(report.status!=='open')throw new ApiError('INVALID_STATE',409);
             const statements = [db.prepare("UPDATE reports SET status=? WHERE id=? AND status='open'").bind(input.resolution === "hide" ? "actioned" : "dismissed", reportMatch[1])];
             if (input.resolution === "hide") {
                 const table = ({ profile: "profiles", task: "tasks", review: "reviews" } as Record<string, string>)[report.targetType];
                 if (!table) throw new ApiError("INVALID_INPUT");
-                statements.push(db.prepare(`UPDATE ${table} SET hidden=1${table==="tasks"?",status=CASE WHEN status='open' THEN 'cancelled' ELSE status END":""} WHERE id=?`).bind(report.targetId));
+                statements.push(db.prepare(`UPDATE ${table} SET hidden=1${table==="tasks"?",status=CASE WHEN status IN ('open','assigned','completion_requested','disputed') THEN 'cancelled' ELSE status END":""} WHERE id=? AND changes()>0`).bind(report.targetId));
             }
-            await db.batch(statements); return json({ ok: true });
+            const [changed]=await db.batch(statements);if(!changed.meta.changes)throw new ApiError('INVALID_STATE',409);return json({ ok: true });
         }
     }
     throw new ApiError("NOT_FOUND", 404);

@@ -4,7 +4,7 @@ import type { Visit } from '../lib/server/visits.ts';
 import { fixture } from "./server-fixture.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handleApi } from "../lib/server/api.ts";
+import { handleApi } from "./server-fixture.ts";
 import { createSession, handleOAuth } from "../lib/server/auth.ts";
 import { taskSuggestions } from "../lib/client/discovery-text.ts";
 import { createExampleCatalog } from "../lib/client/example-catalog.ts";

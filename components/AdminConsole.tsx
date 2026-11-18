@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../lib/client/api";
+import { api, ApiError } from "../lib/client/api";
 import {
     dictionaries,
     detectLanguage,
@@ -31,7 +31,7 @@ const words = {
         cancel: "Закрыть без выполнения",
         confirm: "Подтвердить действие",
         confirmNote:
-            "Проверьте объект и причину обращения. Возврат в работу снова потребует подтверждения выполнения заказчиком.",
+            "Проверьте объект и причину обращения. Скрытие задания отменяет незавершённый заказ. Возврат в работу снова потребует подтверждения выполнения заказчиком.",
         restricted:
             "Доступ только через разрешённый аккаунт Google с подтверждённым email. Другие способы входа не дают прав администратора.",
         home: "К сервису",
@@ -54,7 +54,7 @@ const words = {
         cancel: "Close without completion",
         confirm: "Confirm action",
         confirmNote:
-            "Review the target and reason. Resuming work still requires the customer to confirm completion.",
+            "Review the target and reason. Hiding a task cancels unfinished work. Resuming work still requires the customer to confirm completion.",
         restricted:
             "Access requires the allowed Google account with a verified email. Other sign-in methods do not grant administrator access.",
         home: "Back to Blizko",
@@ -77,7 +77,7 @@ const words = {
         cancel: "Ohne Abschluss schließen",
         confirm: "Aktion bestätigen",
         confirmNote:
-            "Ziel und Grund prüfen. Nach Fortsetzung muss der Kunde den Abschluss bestätigen.",
+            "Ziel und Grund prüfen. Das Ausblenden eines Auftrags beendet unfertige Arbeiten. Nach Fortsetzung muss der Kunde den Abschluss bestätigen.",
         restricted:
             "Zugriff nur mit dem freigegebenen Google-Konto und bestätigter E-Mail. Andere Anmeldemethoden gewähren keine Administratorrechte.",
         home: "Zurück zu Blizko",
@@ -112,6 +112,9 @@ export default function AdminConsole() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [reports, setReports] = useState<Report[]>([]);
+    const [reportCursor,setReportCursor]=useState<string|null>(null);
+    const [moreBusy,setMoreBusy]=useState(false);
+    const reportRequest=useRef(false);
     const [disputes, setDisputes] = useState<Dispute[]>([]);
     const [action, setAction] = useState<Action | null>(null);
     const [busy, setBusy] = useState(false);
@@ -121,13 +124,13 @@ export default function AdminConsole() {
     const requests = useRef(createRequestGate());
     const accessLost = useCallback(() => {
         requests.current.invalidate();
-        setAllowed(false); setReports([]); setDisputes([]); setAction(null); setLoading(false);
+        setAllowed(false); setReports([]); setReportCursor(null); setMoreBusy(false); reportRequest.current=false; setDisputes([]); setAction(null); setLoading(false);
     }, []);
     const load = useCallback(async () => {
         const current = requests.current.begin();
         setError("");
         setLoading(true);
-        setAllowed(false); setReports([]); setDisputes([]); setAction(null);
+        setAllowed(false); setReports([]); setReportCursor(null); setMoreBusy(false); reportRequest.current=false; setDisputes([]); setAction(null);
         try {
             const [me, auth] = await Promise.all([api<{ isAdmin: boolean }>("/me"), api<{ providers: AuthProvider[] }>("/auth/providers")]);
             if (!current()) return;
@@ -135,11 +138,11 @@ export default function AdminConsole() {
             setAllowed(me.isAdmin);
             if (!me.isAdmin) return;
             const [reports, disputes] = await Promise.all([
-                api<{ reports: Report[] }>("/admin/reports"),
+                api<{ reports: Report[];nextCursor:string|null }>("/admin/reports?status=open&limit=100"),
                 api<{ disputes: Dispute[] }>("/admin/disputes"),
             ]);
             if (current()) {
-                setReports(reports.reports.filter((r) => r.status === "open"));
+                setReports(reports.reports);setReportCursor(reports.nextCursor);
                 setDisputes(disputes.disputes);
             }
         } catch (e) {
@@ -167,6 +170,17 @@ export default function AdminConsole() {
         const gate = requests.current;
         return () => gate.invalidate();
     }, [load]);
+    async function moreReports(){
+        if(!reportCursor||reportRequest.current||loading)return;
+        reportRequest.current=true;setMoreBusy(true);setError('');
+        const current=requests.current.begin();
+        try{
+            const result=await api<{reports:Report[];nextCursor:string|null}>('/admin/reports?status=open&limit=100&cursor='+encodeURIComponent(reportCursor));
+            if(!current())return;
+            setReports(previous=>[...new Map([...previous,...result.reports].map(report=>[report.id,report])).values()]);setReportCursor(result.nextCursor);
+        }catch(error){if(current()){if(error instanceof ApiError&&[401,403].includes(error.status))accessLost();else setError(errorText((error as Error).message,t));}}
+        finally{if(current()){reportRequest.current=false;setMoreBusy(false);}}
+    }
     async function resolve() {
         if (!action) return;
         setBusy(true);
@@ -274,6 +288,7 @@ export default function AdminConsole() {
                                 </div>
                             </article>
                         ))}
+                        {reportCursor&&<button className="outline-button" disabled={moreBusy||busy} onClick={()=>void moreReports()}>{moreBusy?t.loading:lang==='ru'?'Ещё жалобы':lang==='de'?'Weitere Meldungen':'More reports'}</button>}
                     </section>
                     <section>
                         <h2>

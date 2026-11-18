@@ -54,7 +54,7 @@ test('public photo is owner controlled, private before consent and inaccessible 
  const f=fixture();try{
   const objects=new Map<string,{bytes:Uint8Array;httpMetadata:{contentType:string}}>();
   f.env.BUCKET={put:async(key:string,bytes:Uint8Array,options:{httpMetadata:{contentType:string}})=>{objects.set(key,{bytes,httpMetadata:options.httpMetadata});},get:async(key:string)=>{const object=objects.get(key);return object?{body:object.bytes,httpMetadata:object.httpMetadata}:null;},delete:async(key:string)=>{objects.delete(key);}} as unknown as R2Bucket;
-  const pro=await f.professional('public-photo');const {handleApi}=await import('../lib/server/api.ts');const {publicPhoto}=await import('../lib/server/publication.ts');
+  const pro=await f.professional('public-photo');const {handleApi}=await import('./server-fixture.ts');const {publicPhoto}=await import('../lib/server/publication.ts');
   const bytes=new Uint8Array([137,80,78,71,13,10,26,10,1]);
   const upload=()=>handleApi(new Request('http://localhost/api/profile/publication/photo',{method:'POST',headers:{Origin:'http://localhost',Cookie:pro.cookie,'Content-Type':'image/png','X-File-Name':'portrait.png'},body:bytes.slice().buffer}),f.env,false);
   assert.equal((await upload()).status,200);assert.equal((await upload()).status,429);assert.equal(objects.size,1);

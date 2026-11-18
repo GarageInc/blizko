@@ -46,7 +46,7 @@ export const tasks = sqliteTable("tasks", {
     title: text("title").notNull(), description: text("description").notNull(), category: text("category").notNull(),
     lat: real("lat").notNull(), lng: real("lng").notNull(), area: text("area").notNull(), budget: real("budget"),
     status: text("status").notNull().default("open"), createdAt: text("created_at").notNull(), hidden: integer("hidden").notNull().default(0), disputeReason: text("dispute_reason"), completedAt: text("completed_at"), shareLocation: integer("share_location").notNull().default(0),
-}, t => [index("task_search").on(t.hidden, t.status, t.category), index("task_customer").on(t.customerId),index("task_feed_page").on(t.hidden,t.createdAt,t.id),index("task_customer_page").on(t.customerId,t.createdAt,t.id), index("task_pro").on(t.proId), index("task_invited_pro").on(t.invitedProId, t.status),index("task_visit").on(t.visitId,t.status),uniqueIndex("task_retry").on(t.customerId,t.clientId),uniqueIndex("task_replacement").on(t.replacesTaskId)]);
+}, t => [index("task_search").on(t.hidden, t.status, t.category), index("task_customer").on(t.customerId),index("task_feed_page").on(t.hidden,t.createdAt,t.id),index("task_customer_page").on(t.customerId,t.createdAt,t.id), index("task_pro").on(t.proId),index("task_pro_completed").on(t.proId,t.status,t.hidden), index("task_invited_pro").on(t.invitedProId, t.status),index("task_visit").on(t.visitId,t.status),uniqueIndex("task_retry").on(t.customerId,t.clientId),uniqueIndex("task_replacement").on(t.replacesTaskId)]);
 export const bids = sqliteTable("bids", {
     revision:integer("revision").notNull().default(0),withdrawnAt:text("withdrawn_at"),
     id: text("id").primaryKey(), taskId: text("task_id").notNull().references(() => tasks.id), proId: text("pro_id").notNull().references(() => users.id),
@@ -151,6 +151,7 @@ export const accountUploads=sqliteTable("account_uploads",{
 },t=>[index("account_upload_owner").on(t.userId,t.status)]);
 
 export const portfolioPhotos=sqliteTable("portfolio_photos",{
+ cleanupRevision:integer("cleanup_revision").notNull().default(0),
  id:text("id").primaryKey(),proId:text("pro_id").notNull().references(()=>users.id),clientId:text("client_id").notNull(),objectKey:text("object_key").notNull(),mime:text("mime").notNull(),size:integer("size").notNull(),status:text("status").notNull().default("uploading"),consentId:text("consent_id").references(()=>consentReceipts.id),createdAt:text("created_at").notNull(),
 },t=>[uniqueIndex("portfolio_retry").on(t.proId,t.clientId),index("portfolio_owner").on(t.proId,t.status)]);
 

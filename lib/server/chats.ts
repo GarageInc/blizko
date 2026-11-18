@@ -80,9 +80,11 @@ export async function handleChats(request:Request,env:Cloudflare.Env,user:User|n
             ORDER BY COALESCE(activity,t.created_at) DESC,t.id DESC,c.pro_id LIMIT 100`).bind(user.id,user.id,user.id,user.id,user.id).all<{taskId:string;proId:string;title:string;status:string;peerId:string;peerName:string;peerAvatar:string|null;activity:string|null;lastBody:string|null;lastSenderId:string|null;lastKind:string;lastQuoteId:string|null;unread:number}>()).results;
         return json({threads:rows.map(r=>({taskId:r.taskId,proId:r.proId,title:r.title,status:r.status,peer:{id:r.peerId,name:r.peerName,avatarUrl:r.peerAvatar},lastMessage:r.activity?{body:r.lastBody,createdAt:r.activity,senderId:r.lastSenderId,kind:r.lastKind,quoteId:r.lastQuoteId}:null,unread:r.unread}))});
     }
-    const match=path.match(/^chats\/([^/]+)\/([^/]+)(?:\/(messages|attachments|read|quotes)(?:\/([^/]+)\/(accept))?)?$/);
+    const match=path.match(/^chats\/([^/]+)\/([^/]+)(?:\/(messages|attachments|read|quotes)(?:\/([^/]+)\/accept)?)?$/);
     if(!match)throw new ApiError('NOT_FOUND',404);
-    const [,taskId,proId,action,quoteId]=match;const info=await thread(db,taskId,proId,user);const now=new Date().toISOString();
+    const [,taskId,proId,action,quoteId]=match;
+    if(quoteId&&action!=='quotes')throw new ApiError('NOT_FOUND',404);
+    const info=await thread(db,taskId,proId,user);const now=new Date().toISOString();
     if(!action&&method==='GET'){
         let before:ChatMessage|undefined;
         if(url.searchParams.has('before')){before=await db.prepare(`SELECT ${messageColumns} FROM messages m JOIN tasks t ON t.id=m.task_id JOIN users u ON u.id=m.sender_id WHERE ${threadCondition} AND m.id=?`).bind(taskId,proId,textField(url.searchParams.get('before'),100)).first<ChatMessage>()||undefined;if(!before)throw new ApiError('INVALID_CURSOR');}

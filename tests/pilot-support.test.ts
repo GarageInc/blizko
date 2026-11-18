@@ -1,7 +1,7 @@
 import type { ChatMessage } from '../lib/client/chat-text.ts';
 import type { Task } from '../lib/server/contracts.ts';
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {fixture} from './server-fixture.ts';import {handleApi} from '../lib/server/api.ts';
+import {fixture} from './server-fixture.ts';import {handleApi} from './server-fixture.ts';
 import {notificationStatement,deliverNotifications,validatePushEndpoint} from '../lib/server/notifications.ts';import {runMaintenance} from '../lib/server/maintenance.ts';
 function bucket(){const objects=new Map<string,Uint8Array>();return {objects,binding:{async put(k:string,v:Uint8Array){objects.set(k,v);},async get(k:string){return objects.has(k)?{body:objects.get(k)}:null;},async delete(k:string|string[]){for(const key of Array.isArray(k)?k:[k])objects.delete(key);}} as unknown as R2Bucket};}
 const b64=(b:ArrayBuffer)=>Buffer.from(b).toString('base64url');

@@ -7,8 +7,15 @@ const visible="x.status='published' AND p.hidden=0 AND u.account_state='active' 
 const joins='FROM portfolio_photos x JOIN profiles p ON p.id=x.pro_id JOIN users u ON u.id=p.id JOIN consent_receipts c ON c.id=x.consent_id';
 export async function cleanupPortfolio(env:Cloudflare.Env){
  const db=env.DB!;await db.prepare("UPDATE portfolio_photos SET status='deleting' WHERE status IN ('uploading','published') AND (EXISTS(SELECT 1 FROM consent_receipts c WHERE c.id=consent_id AND (c.revoked_at IS NOT NULL OR c.expires_at<=?)) OR (status='uploading' AND created_at<?))").bind(new Date().toISOString(),new Date(Date.now()-86400000).toISOString()).run();
- if(!env.BUCKET)return;const rows=(await db.prepare("SELECT id,object_key AS key FROM portfolio_photos WHERE status='deleting' LIMIT 20").all<{id:string;key:string}>()).results;
- for(const row of rows){await env.BUCKET.delete(row.key);await db.prepare("UPDATE portfolio_photos SET status='deleted',object_key='',mime='',size=0 WHERE id=? AND status='deleting'").bind(row.id).run();}
+ if(!env.BUCKET)return;
+ const rows=(await db.prepare("SELECT id,object_key AS key,cleanup_revision AS revision FROM portfolio_photos WHERE status='deleting' LIMIT 20").all<{id:string;key:string;revision:number}>()).results;
+ for(const row of rows){
+  await env.BUCKET.delete(row.key);
+  // A late PUT may have rewritten the object while storage was acknowledging this delete.
+  await db.prepare(`UPDATE portfolio_photos SET status='deleted',object_key='',mime='',size=0
+   WHERE id=? AND status='deleting' AND cleanup_revision=?
+   AND NOT EXISTS(SELECT 1 FROM account_uploads WHERE object_key=? AND status='writing')`).bind(row.id,row.revision,row.key).run();
+ }
 }
 export async function handlePortfolio(request:Request,env:Cloudflare.Env,user:User|null,path:string):Promise<Response|null>{
  const listing=path.match(/^profiles\/([^/]+)\/portfolio$/),media=path.match(/^portfolio-photos\/([^/]+)$/),own=path==='profile/portfolio';if(!listing&&!media&&!own)return null;const db=env.DB!;
@@ -36,8 +43,18 @@ export async function handlePortfolio(request:Request,env:Cloudflare.Env,user:Us
   db.prepare("INSERT INTO consent_receipts(id,user_id,purpose,version,consent_text,scope,created_at,expires_at) SELECT ?,?,'publication',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM portfolio_photos WHERE id=? AND consent_id IS NULL)").bind(consentId,user.id,config.policyVersion,consentText(config,'publication'),JSON.stringify({portfolioPhoto:id}),now,new Date(Date.now()+365*86400000).toISOString(),id),
   db.prepare('UPDATE portfolio_photos SET consent_id=? WHERE id=? AND consent_id IS NULL AND EXISTS(SELECT 1 FROM consent_receipts WHERE id=?)').bind(consentId,id,consentId)
  ]);row=await db.prepare('SELECT id,status FROM portfolio_photos WHERE pro_id=? AND client_id=?').bind(user.id,clientId).first();if(!row)throw new ApiError('PORTFOLIO_LIMIT',409);if(row.id!==id)throw new ApiError('IDEMPOTENCY_CONFLICT',409);}
- if(row.status==='published')return json({id,url:`/api/portfolio-photos/${id}`});
- await putAccountObject(env,user.id,key,file.bytes,{httpMetadata:{contentType:file.mime}});
- const published=await db.prepare(`UPDATE portfolio_photos SET status='published' WHERE id=? AND status='uploading' AND EXISTS(SELECT 1 FROM consent_receipts c WHERE c.id=consent_id AND c.revoked_at IS NULL AND c.expires_at>?) AND EXISTS(SELECT 1 FROM users WHERE id=? AND account_state='active')`).bind(id,now,user.id).run();
- if(!published.meta.changes){await db.prepare("UPDATE portfolio_photos SET status='deleting',object_key=? WHERE id=?").bind(key,id).run();await cleanupPortfolio(env);throw new ApiError('INVALID_STATE',409);}return json({id,url:`/api/portfolio-photos/${id}`},201);
+ const photo={id,url:`/api/portfolio-photos/${id}`};
+ if(row.status==='uploading'){
+  await putAccountObject(env,user.id,key,file.bytes,{httpMetadata:{contentType:file.mime}});
+  const published=await db.prepare(`UPDATE portfolio_photos SET status='published' WHERE id=? AND status='uploading'
+   AND EXISTS(SELECT 1 FROM consent_receipts c WHERE c.id=consent_id AND c.revoked_at IS NULL AND c.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+   AND EXISTS(SELECT 1 FROM users WHERE id=? AND account_state='active')`).bind(id,user.id).run();
+  if(published.meta.changes)return json(photo,201);
+  // A deletion can finish before this PUT. Restore its cleanup key without changing another writer's publication.
+  await db.prepare("UPDATE portfolio_photos SET status='deleting',object_key=?,cleanup_revision=cleanup_revision+1 WHERE id=? AND status<>'published'").bind(key,id).run();
+ }
+ const published=await db.prepare(`SELECT x.id ${joins} WHERE x.id=? AND ${visible}`).bind(id).first();
+ if(published)return json(photo);
+ await cleanupPortfolio(env);
+ throw new ApiError('INVALID_STATE',409);
 }
