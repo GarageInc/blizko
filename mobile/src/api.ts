@@ -140,15 +140,22 @@ export async function api<T = any>(
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
+  const generation = epoch, authenticated = Boolean(session);
   try {
-    return await raw(path, {
+    const result = await raw(path, {
       ...init,
       headers: { ...headers(), ...init.headers },
     });
+    if (generation !== epoch) throw new ApiError("AUTH_REQUIRED", 401);
+    return result;
   } catch (e) {
-    if (e instanceof ApiError && e.status === 401 && session) {
+    if (generation !== epoch) throw new ApiError("AUTH_REQUIRED", 401);
+    if (e instanceof ApiError && e.status === 401 && authenticated && session) {
       await refresh();
-      return raw(path, { ...init, headers: { ...headers(), ...init.headers } });
+      if (generation !== epoch) throw new ApiError("AUTH_REQUIRED", 401);
+      const result = await raw(path, { ...init, headers: { ...headers(), ...init.headers } });
+      if (generation !== epoch) throw new ApiError("AUTH_REQUIRED", 401);
+      return result;
     }
     throw e;
   }
@@ -199,15 +206,12 @@ export async function login(provider: string) {
 }
 export async function logout() {
   const token = session?.refreshToken;
-  try {
-    if (token)
-      await raw("/mobile/auth/logout", {
-        method: "POST",
-        body: JSON.stringify({ refreshToken: token }),
-      });
-  } finally {
-    await clearSession();
-  }
+  await clearSession();
+  if (token)
+    await raw("/mobile/auth/logout", {
+      method: "POST",
+      body: JSON.stringify({ refreshToken: token }),
+    });
 }
 // Uncertain retries keep the exact UUID and payload in memory; no private drafts on disk.
 const operations = new Map<
@@ -240,10 +244,10 @@ export async function mutate<T = any>(
   }
   try {
     const result = await api<T>(op.path, { method: op.method, body: op.body });
-    operations.delete(key);
+    if (operations.get(key) === op) operations.delete(key);
     return result;
   } catch (e) {
-    if (e instanceof ApiError && e.status > 0 && e.status < 500)
+    if (operations.get(key) === op && e instanceof ApiError && e.status > 0 && e.status < 500)
       operations.delete(key);
     throw e;
   }

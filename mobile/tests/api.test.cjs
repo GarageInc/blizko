@@ -32,3 +32,15 @@ test('logout during refresh cannot restore credentials',async()=>{
 
 test('a session stored for another origin is discarded before any request',async()=>{let authorization;const c=client(async(url,init)=>{authorization=init.headers.Authorization;return response(200,{});},{},'https://other.example.test');await c.api.restore();await c.api.api('/me');assert.equal(authorization,'');assert.equal(c.stored(),null);});
 test('logout while browser login is open cannot restore credentials',async()=>{let state,release,opened;const didOpen=new Promise(r=>opened=r),gate=new Promise(r=>release=r);let exchanges=0;const c=client(async url=>{if(url.includes('/start?')){state=new URL(url).searchParams.get('state');return response(200,{url:'https://example.test/auth/google/start'});}exchanges++;return response(200,{accessToken:'new',refreshToken:'new-refresh',user:{id:'example-user'}});},{openAuthSessionAsync:async()=>{opened();await gate;return{type:'success',url:'blizko://auth/callback?code=example-code&state='+state};}});const request=c.api.login('google');await didOpen;await c.api.clearSession();release();await assert.rejects(request);assert.equal(exchanges,0);assert.equal(c.stored(),null);});
+test('a late unauthorized mutation from a previous session never retries with the new account',async()=>{
+ let release,state,calls=0,refreshes=0;const gate=new Promise(r=>release=r);
+ const c=client(async url=>{
+  if(url.includes('/start?')){state=new URL(url).searchParams.get('state');return response(200,{url:'https://example.test/auth/google/start'});}
+  if(url.endsWith('/exchange'))return response(200,{accessToken:'account-two',refreshToken:'two-refresh',user:{id:'two'}});
+  if(url.endsWith('/refresh')){refreshes++;return response(200,{});}
+  calls++;await gate;return response(401,{error:{code:'AUTH_REQUIRED'}});
+ },{openAuthSessionAsync:async()=>({type:'success',url:'blizko://auth/callback?code=example-code&state='+state})});
+ await c.api.restore();const old=c.api.mutate('task','/tasks',{title:'Previous private draft'});await new Promise(setImmediate);
+ await c.api.clearSession();c.api.resetOperations();await c.api.login('google');release();await assert.rejects(old);
+ assert.equal(calls,1);assert.equal(refreshes,0);assert.equal(c.api.headers().Authorization,'Bearer account-two');
+});
