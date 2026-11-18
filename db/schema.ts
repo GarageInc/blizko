@@ -1,6 +1,14 @@
 import { sql } from "drizzle-orm";
 import { sqliteTable, text, integer, real, index, uniqueIndex, check } from "drizzle-orm/sqlite-core";
 
+export const analyticsJourneys=sqliteTable('analytics_journeys',{
+    id:text('id').primaryKey(),tokenHash:text('token_hash').notNull(),policyVersion:text('policy_version').notNull(),consentText:text('consent_text').notNull(),
+    language:text('language').notNull(),deviceClass:text('device_class').notNull(),release:text('release').notNull(),createdAt:text('created_at').notNull(),lastSeenAt:text('last_seen_at').notNull(),expiresAt:text('expires_at').notNull(),closedAt:text('closed_at'),deleteAfter:text('delete_after').notNull(),
+},t=>[index('analytics_journey_created').on(t.createdAt),index('analytics_journey_retention').on(t.deleteAfter)]);
+export const analyticsEvents=sqliteTable('analytics_events',{
+    eventId:text('event_id').primaryKey(),journeyId:text('journey_id').notNull().references(()=>analyticsJourneys.id,{onDelete:'cascade'}),sequence:integer('sequence').notNull(),schemaVersion:integer('schema_version').notNull().default(1),event:text('event').notNull(),outcome:text('outcome').notNull(),reason:text('reason'),durationMs:integer('duration_ms'),actionId:text('action_id'),category:text('category'),resultBucket:text('result_bucket'),source:text('source').notNull(),occurredAt:text('occurred_at').notNull(),receivedAt:text('received_at').notNull(),payloadHash:text('payload_hash').notNull(),requestId:text('request_id'),
+},t=>[uniqueIndex('analytics_sequence').on(t.journeyId,t.sequence),uniqueIndex('analytics_conversion').on(t.journeyId,t.actionId,t.event).where(sql`${t.source}='server' AND ${t.outcome}='succeeded' AND ${t.actionId} IS NOT NULL`),index('analytics_event_received').on(t.receivedAt,t.eventId),index('analytics_journey_received').on(t.journeyId,t.receivedAt),check('analytics_sequence_positive',sql`${t.sequence}>0`)]);
+
 export const users = sqliteTable("users", {
     accountState:text("account_state").notNull().default("active"),deletedAt:text("deleted_at"),
     id: text("id").primaryKey(), name: text("name").notNull(), role: text("role").notNull().default("customer"),

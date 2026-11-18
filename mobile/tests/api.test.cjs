@@ -9,7 +9,7 @@ function client(fetcher,browser={},storedOrigin="https://example.test"){
  const output=ts.transpileModule(fs.readFileSync('src/api.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const exports={};
  const secure={getItemAsync:async()=>stored,setItemAsync:async(k,v)=>{stored=v;},deleteItemAsync:async()=>{stored=null;}};
- const context={exports,require:n=>n==='expo-secure-store'?secure:n==='expo-crypto'?{randomUUID:crypto.randomUUID,getRandomBytesAsync:async n=>crypto.randomBytes(n),digestStringAsync:async(a,v)=>crypto.createHash('sha256').update(v).digest('base64'),CryptoDigestAlgorithm:{SHA256:'sha256'},CryptoEncoding:{BASE64:'base64'}}: n==='expo-web-browser'?browser:{},process:{env:{EXPO_PUBLIC_API_URL:'https://example.test'}},fetch:fetcher,AbortController,URL,URLSearchParams,setTimeout,clearTimeout};
+ const context={exports,require:n=>n==='./config'?{origin:'https://example.test'}:n==='./analytics'?{nativeAnalytics:{trace:()=>null,settle(){},setIdentity(){},emit(){}}}:n==='expo-secure-store'?secure:n==='expo-crypto'?{randomUUID:crypto.randomUUID,getRandomBytesAsync:async n=>crypto.randomBytes(n),digestStringAsync:async(a,v)=>crypto.createHash('sha256').update(v).digest('base64'),CryptoDigestAlgorithm:{SHA256:'sha256'},CryptoEncoding:{BASE64:'base64'}}: n==='expo-web-browser'?browser:{},process:{env:{EXPO_PUBLIC_API_URL:'https://example.test'}},fetch:fetcher,AbortController,URL,URLSearchParams,setTimeout,clearTimeout};
  vm.runInNewContext(output,context);return {api:exports,stored:()=>stored};
 }
 function response(status,body){return{ok:status<400,status,json:async()=>body};}

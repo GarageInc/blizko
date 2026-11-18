@@ -7,7 +7,7 @@ class PhotoDraftQueue implements PhotoDraftStore {
     entries: PhotoDraftStore['entries'] = new Map();
     reset() { this.generation++; this.entries.clear(); }
 }
-import { useEffectEvent, useLayoutEffect, useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { useEffectEvent, useSyncExternalStore, useLayoutEffect, useCallback, useEffect, useMemo, useState, useRef } from "react";
 import dynamic from "next/dynamic";
 import type {
     Profile,
@@ -44,6 +44,10 @@ import { useAppRoute } from "../lib/client/use-app-route";
 import {growthWords} from "../lib/client/growth-text";
 import Portfolio from "./Portfolio";
 import ProcessingConsent from "./ProcessingConsent";
+import {webAnalytics,webContext} from '../lib/client/analytics';
+import {analyticsCategory,analyticsWords} from '../lib/client/analytics-preferences';
+import {bucket} from '../lib/analytics/contract';
+import AnalyticsSettings from './AnalyticsSettings';
 import TaskPreparation from "./TaskPreparation";
 import {experienceWords} from "../lib/client/experience-text";
 import PublicProfileSettings from "./PublicProfileSettings";
@@ -229,6 +233,11 @@ export default function Marketplace() {
         dailyBidLimit: 10,
     });
     const viewerId = me.user?.id;
+    const [analyticsSettings,setAnalyticsSettings]=useState(false);
+    const tracking=useSyncExternalStore(webAnalytics.subscribe,webAnalytics.isActive,()=>false);
+    const [providersLoaded,setProvidersLoaded]=useState(false);
+    useLayoutEffect(()=>{if(identityReady)webAnalytics.setIdentity(viewerId||null);},[identityReady,viewerId]);
+    useEffect(()=>{webAnalytics.setContext(webContext(lang));},[lang]);
     const actorRef = useRef(viewerId);
     useLayoutEffect(() => { actorRef.current = me.user?.id; }, [me.user?.id]);
     const [providers, setProviders] = useState<AuthProvider[]>([]);
@@ -280,7 +289,10 @@ export default function Marketplace() {
             setProfileDraft({});
             setProfileDirty(false);setPublicationDirty(false);
         }
-        if(modal==='create'&&!viewerId)setTaskDraft({});
+        if(modal==='create'&&!viewerId){
+            webAnalytics.emit('task_preparation_opened','cancelled',{reason:'user_cancel'});
+            setTaskDraft({});
+        }
         dismiss();
         setFormError("");
     }, [dismiss, modal, viewerId]);
@@ -352,6 +364,7 @@ export default function Marketplace() {
             setProfilesCursor(null);setProfilesMoreError(false);
             const r = await api<{ profiles: Profile[];nextCursor:string|null }>(`/profiles?${params}`);
             if (current()) {
+                if(routeRef.current.tab==='pros')webAnalytics.emit('results_received','succeeded',{...analyticsCategory(category),result_bucket:bucket(r.profiles.length)});
                 setProfiles(r.profiles);setProfilesCursor(r.nextCursor);
                 setExamplesLoaded(true);
             }
@@ -438,6 +451,7 @@ export default function Marketplace() {
             chatgptAvailable: boolean;
         }>("/auth/providers")
             .then((r) => {
+                setProvidersLoaded(true);
                 setProviders(r.providers);
                 setDemoAvailable(r.demoAvailable);
                 setChatgptAvailable(r.chatgptAvailable);
@@ -522,6 +536,27 @@ export default function Marketplace() {
         detailProfile?.id === selected
             ? visibleProfile(detailProfile, Boolean(me.user), lang)
             : allProfiles.find((p) => p.id === selected) || null;
+    const viewedProfile=modal==='profile'&&!selectedProfile?.demonstration?selectedProfile?.id:null;
+    useEffect(()=>{if(tracking&&viewedProfile)webAnalytics.emit('profile_viewed','succeeded');},[viewedProfile,tracking]);
+    useEffect(()=>{
+        if(!tracking||!identityReady||modal||route.task)return;
+        if(tab==='pros')webAnalytics.emit('discovery_opened','succeeded');
+        else if(tab==='tasks')webAnalytics.emit('tasks_viewed','succeeded');
+    },[tab,modal,route.task,tracking,identityReady]);
+    useEffect(()=>{
+        if(!tracking||!identityReady)return;
+        if(modal==='create'&&!viewerId)webAnalytics.emit('task_preparation_opened','succeeded');
+        if(modal==='pro'&&viewerId)webAnalytics.emit('profile_setup_opened','succeeded');
+        if(modal==='login')webAnalytics.emit('sign_in_prompt','succeeded');
+    },[modal,viewerId,identityReady,tracking]);
+    const signInUnavailable=providersLoaded&&!providers.some(p=>p.available)&&!chatgptAvailable&&!demoAvailable;
+    useEffect(()=>{if(tracking&&modal==='login'&&signInUnavailable)webAnalytics.emit('sign_in','unavailable',{reason:'not_available'});},[tracking,modal,signInUnavailable]);
+    const filterKey=JSON.stringify([category,onlyAvailable,onlyVerified,onlyFavorites,sort,route.radiusKm]);
+    const priorFilters=useRef(filterKey);
+    useEffect(()=>{
+        if(tab==='pros'&&!modal&&priorFilters.current!==filterKey)webAnalytics.emit('filter_changed','succeeded',analyticsCategory(category));
+        priorFilters.current=filterKey;
+    },[filterKey,category,tab,modal]);
     useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset selected profile paging before the new remote request.
         setReviews([]);setReviewsCursor(null);setWorksCursor(null);
@@ -984,6 +1019,7 @@ export default function Marketplace() {
                                 className="search-bar"
                                 onSubmit={(e) => {
                                     e.preventDefault();
+                                    webAnalytics.emit('search_submitted','started',analyticsCategory(category));
                                     setSearch(query);
                                     setTab("pros");
                                     const focused = document.activeElement;
@@ -1053,7 +1089,7 @@ export default function Marketplace() {
                         <div className="task-suggestions" aria-label={d.popular}>
                             <span>{d.popular}</span>
                             {taskSuggestions[lang].map((task) => (
-                                <button key={task.category} onClick={() => navigate({ q: task.title, category: task.category })}>
+                                <button key={task.category} onClick={() => {webAnalytics.emit('search_submitted','started',{category:task.category});navigate({ q: task.title, category: task.category });}}>
                                     {task.title}
                                 </button>
                             ))}
@@ -1539,6 +1575,7 @@ export default function Marketplace() {
                     <span>.</span>
                 </DocumentLink>
                 <p>{t.footer}</p>
+                <button onClick={()=>setAnalyticsSettings(true)}>{analyticsWords[lang].settings}</button>
                 <DocumentLink href="/legal/privacy">{lang==='ru'?'Политика данных':lang==='de'?'Datenschutz':'Privacy'}</DocumentLink>
                 <DocumentLink href="/account/privacy">{lang==='ru'?'Мои данные':lang==='de'?'Meine Daten':'My data'}</DocumentLink>
                 <DocumentLink href="/subscription">{lang==='ru'?'Письма для мастеров':lang==='de'?'E-Mails für Profis':'Emails for professionals'}</DocumentLink>
@@ -1569,6 +1606,7 @@ export default function Marketplace() {
                     </button>
                 )}
             </footer>
+            {analyticsSettings&&<AnalyticsSettings key={lang+':'+(viewerId||'guest')} lang={lang} closeLabel={t.close} close={()=>setAnalyticsSettings(false)}/>}
             <nav className="mobile-bottom-nav" aria-label={t.mobileNavigation}>
                 <button
                     className={tab === "pros" ? "active" : ""}
@@ -1648,7 +1686,7 @@ export default function Marketplace() {
                     {modal === "pro" && !me.user && (
                         <p className="empty-state">{t.loading}</p>
                     )}
-                    {modal==='create'&&!me.user&&<TaskPreparation key={`guest:${lang}`} lang={lang} draft={taskDraft} onChange={setTaskDraft} signInAvailable={providers.some(provider=>provider.available)||chatgptAvailable} onSignIn={()=>requireAuth('create',category==='all'?undefined:category,invitedProId,true)}/>}
+                    {modal==='create'&&!me.user&&<TaskPreparation key={`guest:${lang}`} lang={lang} draft={taskDraft} onCopied={()=>webAnalytics.emit('task_preparation_copied','succeeded')} onChange={setTaskDraft} signInAvailable={providers.some(provider=>provider.available)||chatgptAvailable} onSignIn={()=>requireAuth('create',category==='all'?undefined:category,invitedProId,true)}/>}
                     {modal === "login" && (
                         <div className="auth-content">
                             <div className="modal-symbol">
@@ -1673,7 +1711,7 @@ export default function Marketplace() {
                                         <a
                                             key={p.id}
                                             className={`oauth-button provider-${p.id}`}
-                                            href={p.url}
+                                            href={p.url} onClick={()=>{webAnalytics.emit('sign_in','started');void webAnalytics.flush();}}
                                             target="_top"
                                         >
                                             <span className="provider-symbol">
@@ -1699,6 +1737,7 @@ export default function Marketplace() {
                             {chatgptAvailable && (
                                 <a
                                     className="outline-button full"
+                                    onClick={()=>{webAnalytics.emit('sign_in','started');void webAnalytics.flush();}}
                                     href={`/signin-with-chatgpt?return_to=${encodeURIComponent(routeUrl(location.search, { ...route, dialog: null, pro: null }))}`}
                                     target="_top"
                                 >

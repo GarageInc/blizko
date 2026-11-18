@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useSyncExternalStore, useLayoutEffect, useCallback, useEffect, useState } from "react";
 import {
   Modal,
   View,
@@ -35,12 +35,17 @@ import {
   Chat,
   drafts,
 } from "./src/screens";
+import {analyticsWords} from '../lib/client/analytics-preferences';
+import AnalyticsSettings from './src/AnalyticsSettings';
+import {nativeAnalytics,nativeContext,nativePreferences} from './src/analytics';
 import { sharePrivate } from "./src/media";
 import { useData } from "./src/data";
 export default function App() {
   const [user, setUser] = useState<User | null>(null),
     [ready, setReady] = useState(false),
     [lang, setLang] = useState<Lang>("ru");
+  useLayoutEffect(()=>{if(ready)nativeAnalytics.setIdentity(user?.id||null);},[ready,user?.id]);
+  useEffect(()=>nativeAnalytics.setContext(nativeContext(lang)),[lang]);
   useEffect(
     () =>
       onSessionCleared(() => {
@@ -123,6 +128,11 @@ function Workspace({
       extra?: any;
     } | null>(null);
   const w = words[lang];
+  useEffect(()=>{
+    if(!screen&&tab==='pros')nativeAnalytics.emit('discovery_opened','succeeded');
+    if(!screen&&tab==='tasks')nativeAnalytics.emit('tasks_viewed','succeeded');
+    if(screen?.kind==='editor')nativeAnalytics.emit('profile_setup_opened','succeeded');
+  },[tab,screen]);
   function open(kind: string, id?: string, extra?: any) {
     if (kind === "account") {
       setScreen(null);
@@ -134,9 +144,9 @@ function Workspace({
     } else setScreen({ kind, id, extra });
   }
   const close = useCallback(() => {
-    if (screen && ["create", "editor", "chat"].includes(screen.kind))
-      confirm(w.back, () => setScreen(null));
-    else setScreen(null);
+    const leave=()=>{nativeAnalytics.emit('navigation_back','succeeded',{reason:'back'});setScreen(null);};
+    if (screen && ["create", "editor", "chat"].includes(screen.kind)) confirm(w.back,leave);
+    else leave();
   }, [screen, w.back]);
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
@@ -253,6 +263,10 @@ function Account({
   useEffect(() => {
     void deletionReceipt().then((id) => setReceipt(id || ""));
   }, []);
+  const tracking=useSyncExternalStore(nativeAnalytics.subscribe,nativeAnalytics.isActive);
+  const signInUnavailable=!user&&!!providers.data&&!providers.data.providers.some(p=>p.available);
+  useEffect(()=>{if(tracking&&!user)nativeAnalytics.emit('sign_in_prompt','succeeded');},[user,tracking]);
+  useEffect(()=>{if(tracking&&signInUnavailable)nativeAnalytics.emit('sign_in','unavailable',{reason:'not_available'});},[signInUnavailable,tracking]);
   const deletion = useData<{ status: string }>(
     receipt ? `/account/deletion/${encodeURIComponent(receipt)}` : null,
   );
@@ -294,6 +308,7 @@ function Account({
                           expectedOwnerId: user.id,
                         }),
                       });
+                      void nativePreferences.stop().catch(()=>Alert.alert(w.delete,analyticsWords[lang].cleanup));
                       Alert.alert(w.delete, String(r.id));
                       await rememberDeletion(r.id);
                       setReceipt(r.id);
@@ -342,6 +357,7 @@ function Account({
             )}
         </>
       )}
+      <AnalyticsSettings key={lang} lang={lang}/>
       {receipt && (
         <View style={s.card}>
           <Text>
