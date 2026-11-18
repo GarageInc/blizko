@@ -6,6 +6,7 @@ import { errorText, type Text, type Lang } from "../lib/client/i18n";
 import {growthWords} from "../lib/client/growth-text";
 import Icon from "./Icon";
 import { discoveryWords } from "../lib/client/discovery-text";
+import {experienceWords} from "../lib/client/experience-text";
 import { uxWords } from "../lib/client/ux-text";
 import { taskGuidance } from "../lib/client/task-guidance";
 import { createRequestGate } from "../lib/client/request-gate";
@@ -75,6 +76,7 @@ export default function TaskBoard({
     onShare: (id: string) => void;
     drafts: TaskDrafts;
 }) {
+    const experience=experienceWords[lang];
     const [intentDirty,setIntentDirty]=useState(false);
     const [,setChatDraftRevision]=useState(0);
     const onChatDraftChange=useCallback(()=>setChatDraftRevision(value=>value+1),[]);
@@ -399,15 +401,8 @@ export default function TaskBoard({
                 <span className="small muted">{u.refreshHint}</span>
             </div>
             {!mine && user?.role !== "pro" && (
-                <div className="pro-onboarding notice">
-                    <Icon name="handyman" size={25} />
-                    <div>
-                        <strong>{u.startProfile}</strong>
-                        <p>{u.startProfileNote}</p>
-                    </div>
-                    <button className="primary-button" onClick={onProfileSetup}>
-                        {u.createProfile}
-                    </button>
+                <div className="pro-context">
+                    <p>{experience.proNote}</p>
                 </div>
             )}
             {failure && (
@@ -438,9 +433,10 @@ export default function TaskBoard({
                             ? statusFilter === "past"
                                 ? u.emptyPast
                                 : u.emptyActive
-                            : t.noTasks}
+                            : experience.jobsEmpty}
                     </h3>
-                    <p>{t.noTasksSub}</p>
+                    <p>{mine?t.noTasksSub:experience.jobsEmptyNote}</p>
+                    {!mine&&<button type="button" className="outline-button" onClick={()=>{if(taskCategory!=='all')setTaskCategory('all');else if(nearby)setOnlyNearby(false);else void load();}}>{taskCategory!=='all'?experience.allTrades:nearby?u.allTasks:t.reload}</button>}
                     {mine && (
                         <button className="primary-button" onClick={onCreate}>
                             {t.create}
@@ -471,6 +467,7 @@ export default function TaskBoard({
                             </span>
                             <h3>{task.title}</h3>
                             <p>{task.description}</p>
+                            {task.preferredTime&&<span className="task-time">{experience.time}: {task.preferredTime}</span>}
                             <div className="task-card-bottom">
                                 <span>
                                     <Icon name="pin" size={16} />
@@ -493,6 +490,7 @@ export default function TaskBoard({
                     ))}
                 </div>
             )}
+            {!mine&&visibleTasks.length>0&&user?.role!=='pro'&&<div className="pro-onboarding notice"><Icon name="handyman" size={24}/><div><strong>{u.startProfile}</strong><p>{u.startProfileNote}</p></div><button type="button" className="outline-button" onClick={onProfileSetup}>{u.createProfile}</button></div>}
             {cursor&&loadedFeedKey===feedKey&&<button type="button" className="outline-button" disabled={moreBusy||loading} onClick={()=>void loadMore()}>{moreError?growthWords[lang].retry:growthWords[lang].more}</button>}
             {selectedId && (
                 <Modal

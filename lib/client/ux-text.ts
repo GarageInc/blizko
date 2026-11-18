@@ -6,7 +6,7 @@ const ru = {
     confirmedShort: "Есть работы",
     guestTitle: "Мастера без регистрации",
     guestNote:
-        "Сравнивайте цены и отзывы. Имена и фотографии откроются после входа.",
+        "Сравнивайте цены, оценки и число работ. Имена и фотографии откроются после входа.",
     anonymous: "Мастер",
     guestArea: "Примерный район работы",
     unlock: "Войти и посмотреть мастера",
@@ -75,7 +75,7 @@ const en: Ux = {
         "Sign-in is temporarily unavailable. Explore the map and filters without an account.",
     confirmedShort: "Confirmed work",
     guestTitle: "Explore without signing in",
-    guestNote: "Compare prices and ratings. Sign in to see names and photos.",
+    guestNote: "Compare prices, ratings and completed work counts. Sign in to see names and photos.",
     anonymous: "Professional",
     guestArea: "Approximate work area",
     unlock: "Sign in to view this pro",
@@ -144,7 +144,7 @@ const de: Ux = {
     confirmedShort: "Bestätigte Arbeit",
     guestTitle: "Ohne Anmeldung entdecken",
     guestNote:
-        "Preise und Bewertungen vergleichen. Namen und Fotos nach der Anmeldung.",
+        "Preise, Bewertungen und erledigte Arbeiten vergleichen. Namen und Fotos nach der Anmeldung.",
     anonymous: "Profi",
     guestArea: "Ungefähres Arbeitsgebiet",
     unlock: "Anmelden und Profil ansehen",
