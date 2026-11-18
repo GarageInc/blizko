@@ -11,9 +11,14 @@ export async function handleLegalApi(request:Request,env:Cloudflare.Env,user:Use
     const revoke=path.match(/^legal\/consents\/([\w-]{1,128})$/);
     if(revoke&&request.method==='DELETE'){
         const now=new Date().toISOString();await db.batch([
+            // Apply withdrawal while the receipt is live, then mark it revoked in this transaction.
+            db.prepare(`UPDATE public_profiles SET published=0,updated_at=? WHERE pro_id=?
+                AND EXISTS(SELECT 1 FROM consent_receipts c WHERE c.id=? AND c.user_id=public_profiles.pro_id
+                    AND c.revoked_at IS NULL AND (c.purpose='processing' OR c.id=public_profiles.publication_consent_id))`).bind(now,user.id,revoke[1]),
+            db.prepare(`DELETE FROM profile_imports WHERE user_id=?
+                AND EXISTS(SELECT 1 FROM consent_receipts c WHERE c.id=? AND c.user_id=profile_imports.user_id
+                    AND c.revoked_at IS NULL AND (c.purpose='processing' OR c.id=profile_imports.consent_id))`).bind(user.id,revoke[1]),
             db.prepare('UPDATE consent_receipts SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL').bind(now,revoke[1],user.id),
-            db.prepare("UPDATE public_profiles SET published=0,updated_at=? WHERE pro_id=? AND (publication_consent_id=? OR EXISTS(SELECT 1 FROM consent_receipts WHERE id=? AND user_id=? AND purpose='processing'))").bind(now,user.id,revoke[1],revoke[1],user.id),
-            db.prepare("DELETE FROM profile_imports WHERE user_id=? AND (consent_id=? OR EXISTS(SELECT 1 FROM consent_receipts WHERE id=? AND user_id=? AND purpose='processing'))").bind(user.id,revoke[1],revoke[1],user.id),
         ]);return json({ok:true});
     }
     if(path==='legal/export'&&request.method==='GET'){

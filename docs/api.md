@@ -38,7 +38,7 @@ Mutation bodies are JSON objects, including `{}` for actions without fields. Sam
 | GET `/api/admin/users/:id` | verified allowed Google session | `{user,profile}`; account metadata and full professional profile including hidden, or 404 |
 | GET `/api/admin/disputes` | verified allowed Google session | `{disputes}`; task fields plus `disputeReason`, at most 100 |
 | PATCH `/api/admin/disputes/:id` | `{resolution:"resume"\|"cancel"}` | `{id,status}`; `disputed → assigned` or `disputed → cancelled` |
-| GET `/api/admin/reports` | verified allowed Google session | `{reports}` |
+| GET `/api/admin/reports` | verified allowed Google session; `status=open\|actioned\|dismissed\|all`, `limit<=100`, `cursor` | `{reports,hasMore,nextCursor}`; default open, filtered before pagination |
 | PATCH `/api/admin/reports/:id` | `{resolution:"dismiss"\|"hide"}` | `{ok:true}` |
 
 Category IDs: `plumbing`, `electrical`, `handyman`. The pilot intentionally supports these three. Amounts are plain numbers in the pilot's displayed currency; currency conversion is not performed. Negative/non-finite values are rejected. Rating is an integer 1–5.
@@ -211,3 +211,11 @@ GET `/api/profiles/:id/portfolio` and `/api/portfolio-photos/:id` serve only pub
 ## Optional funnel analytics
 
 See [analytics.md](analytics.md) for the versioned event contract, exact endpoint capabilities, quotas, consent, authoritative server results and export limitations. Public collection endpoints do not authenticate/upsert an account; each requires a separate temporary analytics capability after explicit opt-in. Admin export requires a verified Google web-admin session and remains readable while collection is disabled. Analytics failures cannot change a committed business response.
+
+## Moderation and regression contracts
+
+Hiding a task atomically cancels unfinished work (`open/assigned/completion_requested/disputed`) and keeps completed/cancelled states unchanged. The administrator confirmation warns about cancellation. This prevents a hidden active task from permanently blocking participants' account deletion. Report resolution is conditional: a racing or repeated different resolution cannot apply its side effects. Closed reports return `409 INVALID_STATE`; missing reports return404. Open-report pagination uses exact timestamp/id tie-breakers and a filter-bound cursor; newer resolved reports never bury old open reports.
+
+Portfolio uploads with the same immutable retry identity converge to one published object even when PUTs overlap. A late writer must still honour publication withdrawal and account deletion. Retention/deletion retries update their queue attempt timestamp so waiting writers cannot monopolise the maintenance batch. Replaying an already revoked consent has no additional effects on a newer publication/import.
+
+Automated API route/method success coverage, request-boundary checks and the three-pass command: [testing.md](testing.md).

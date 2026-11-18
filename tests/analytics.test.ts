@@ -4,7 +4,7 @@ import {fixture} from './server-fixture.ts';
 import {hash} from '../lib/server/core.ts';
 import {cleanupAnalytics} from '../lib/server/analytics.ts';
 import {recordAnalyticsSafely} from '../lib/server/analytics.ts';
-import {handleApi} from '../lib/server/api.ts';
+import {handleApi} from './server-fixture.ts';
 type F=ReturnType<typeof fixture>;
 function configured(){const f=fixture();Object.assign(f.env,{ANALYTICS_ENABLED:'true',ANALYTICS_POLICY_VERSION:'stats-v1',ANALYTICS_RETENTION_DAYS:'14',ANALYTICS_RELEASE:'qa-release'});return f;}
 async function journey(f:F,lang='en'){

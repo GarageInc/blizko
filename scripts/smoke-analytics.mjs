@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const directory=mkdtempSync(join(tmpdir(),'blizko-analytics-'));
 const origin='https://analytics-qa.invalid',port=Number(process.env.ANALYTICS_QA_PORT||5198),base=`http://127.0.0.1:${port}`;
 const hash=value=>createHash('sha256').update(value).digest('base64url');
-const env={PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:'production',BLIZKO_DATA_DIR:directory,APP_ORIGIN:origin,SITES_AUTH_ENABLED:'false',LEGAL_READY:'true',DATA_REGION:'RU',LEGAL_OPERATOR_NAME:'Synthetic QA operator',LEGAL_OPERATOR_ADDRESS:'Synthetic QA address',LEGAL_CONTACT_EMAIL:'privacy@example.test',LEGAL_POLICY_VERSION:'qa-v1',ANALYTICS_ENABLED:'true',ANALYTICS_POLICY_VERSION:'qa-stats-v1',ANALYTICS_RELEASE:'local-qa',ANALYTICS_RETENTION_DAYS:'14',ADMIN_GOOGLE_EMAIL:'qa-owner@example.test'};
+const env={PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:'production',BLIZKO_DATA_DIR:directory,APP_ORIGIN:origin,SITES_AUTH_ENABLED:'false',LEGAL_READY:'true',DATA_REGION:'RU',LEGAL_OPERATOR_NAME:'Synthetic QA operator',LEGAL_OPERATOR_ADDRESS:'Synthetic QA address',LEGAL_CONTACT_EMAIL:'privacy@example.test',LEGAL_POLICY_VERSION:'qa-v1',ANALYTICS_ENABLED:'true',ANALYTICS_POLICY_VERSION:'qa-stats-v1',ANALYTICS_RELEASE:'local-qa',ANALYTICS_RETENTION_DAYS:'14',ADMIN_GOOGLE_EMAIL:'qa-owner@example.test',MAINTENANCE_TOKEN:randomBytes(32).toString('base64url')};
 let server,db;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function request(path,{body,headers={},method=body?'POST':'GET'}={}){
@@ -30,6 +30,8 @@ try{
  server=spawn(process.execPath,['node_modules/next/dist/bin/next','start','--hostname','127.0.0.1','--port',String(port)],{env,stdio:'ignore'});
  for(let i=0;i<100;i++){try{if((await request('/analytics/config')).ok)break;}catch{}await sleep(100);}
  const config=await(await request('/analytics/config?lang=en')).json();assert.equal(config.enabled,true);
+ assert.equal((await request('/maintenance',{method:'POST',body:{}})).status,404);
+ assert.equal((await request('/maintenance',{method:'POST',body:{},headers:{Authorization:'Bearer '+env.MAINTENANCE_TOKEN}})).status,200);
  // Exercise the exact shared client tracker against production HTTP handlers.
  const {createTracker}=await import('../lib/analytics/tracker.ts');
  let capHeaders={};const tracker=createTracker({request:async(path,init)=>{
@@ -53,7 +55,7 @@ try{
  assert.equal((await request('/analytics/events',{body:{events:[]},headers:capHeaders})).status,401);
  const normal=await request('/tasks',{body:{...body,clientId:randomUUID()},headers:customer});assert.equal(normal.status,201);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM analytics_events').get().n,0);
- console.log('PASS: production HTTP opt-in, minimized ingestion, server-after-response conversion, Google-only export, offline analysis, opt-out cascade, business operation without analytics');
+ console.log('PASS: production HTTP protected maintenance, opt-in, minimized ingestion, server-after-response conversion, Google-only export, offline analysis, opt-out cascade, business operation without analytics');
 }finally{
  if(server){server.kill('SIGTERM');await Promise.race([new Promise(resolve=>server.once('exit',resolve)),sleep(5000)]);if(server.exitCode===null)server.kill('SIGKILL');}
  db?.close();rmSync(directory,{recursive:true,force:true});

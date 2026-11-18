@@ -491,7 +491,9 @@ export function Editor({
             )
               throw new Error("INVALID_LOCATION");
             const payload = {
-              ...form,
+              ...(profile
+                ? { name: form.name, bio: form.bio, area: form.area, category: form.category }
+                : form),
               lat: Number(form.lat),
               lng: Number(form.lng),
               budget: form.budget ? Number(form.budget) : null,

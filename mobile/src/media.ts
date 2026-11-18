@@ -1,10 +1,11 @@
 import * as Picker from "expo-image-picker";
 import * as Documents from "expo-document-picker";
 import * as Images from "expo-image-manipulator";
-import { File, Paths } from "expo-file-system";
+import { File, FileMode, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import * as Crypto from "expo-crypto";
 import { api, headers, origin } from "./api";
+const maxUploadBytes = 8 * 1024 * 1024;
 export async function chooseFile(photo = false) {
   if (photo) {
     const result = await Picker.launchImageLibraryAsync({
@@ -44,8 +45,20 @@ export async function upload(
   path: string,
   file: NonNullable<Awaited<ReturnType<typeof chooseFile>>>,
 ) {
-  const bytes = await new File(file.uri).bytes();
-  if (bytes.length > 8 * 1024 * 1024) throw new Error("FILE_TOO_LARGE");
+  const cached = new File(file.uri);
+  const size = cached.size;
+  if (size > maxUploadBytes) throw new Error("FILE_TOO_LARGE");
+  if (!size) throw new Error("INVALID_FILE");
+  const handle = cached.open(FileMode.ReadOnly);
+  let bytes: Uint8Array;
+  try {
+    // One extra byte detects a changed cache file without buffering an unbounded read.
+    bytes = await handle.readBytes(size + 1);
+    if (bytes.length > maxUploadBytes) throw new Error("FILE_TOO_LARGE");
+    if (bytes.length !== size) throw new Error("FILE_CHANGED");
+  } finally {
+    handle.close();
+  }
   const result = await api(path, {
     method: "POST",
     headers: {
@@ -55,7 +68,6 @@ export async function upload(
     },
     body: bytes as unknown as BodyInit,
   });
-  const cached = new File(file.uri);
   if (cached.exists && file.uri.startsWith(Paths.cache.uri)) cached.delete();
   return result;
 }

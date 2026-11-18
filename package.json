@@ -17,7 +17,8 @@
     "build:node": "next build --webpack",
     "start:node": "next start",
     "db:migrate:node": "node deploy/migrate.mjs",
-    "test:runtime": "node --experimental-strip-types --test lib/runtime/storage.test.ts"
+    "test:runtime": "node --experimental-strip-types --test lib/runtime/storage.test.ts",
+    "test:api:3": "node --experimental-strip-types scripts/test-api.mjs 3"
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "2.0.0",

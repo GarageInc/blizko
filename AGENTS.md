@@ -5,7 +5,7 @@ Adapted from `/private/var/www/shogun/pit-shogun-app/AGENTS.md`.
 - Read README.md, docs/product.md, docs/api.md and applicable instructions before editing.
 - Inspect the worktree; preserve other agents’ and unrelated edits. Agree file ownership before parallel work.
 - Turn important requirements into observable checks, validate contracts and ownership on the server.
-- Run typecheck, relevant tests and build. Do not run ESLint unless requested.
+- Run typecheck, relevant tests and build. Do not run ESLint unless requested. Register every new API route/method in `tests/api-route-manifest.ts`, test success plus applicable auth/ownership/validation/state/retry/race cases, and run `npm run test:api:3` for API changes. Route coverage is not exhaustive branch/input coverage.
 - Keep secrets, OAuth codes, tokens, personal addresses and raw coordinates out of logs/source/docs.
 - Log failures once at their owning boundary using operation, safe status, request ID. Do not log full request URLs/bodies.
 - Instrument new or changed user journeys according to the user-funnel logging rule below; agree event definitions before enabling collection. A written rule is not evidence that telemetry is implemented or collecting data.

@@ -31,7 +31,8 @@ export async function processAccountDeletion(env:Cloudflare.Env,id:string,limit=
  const guard="EXISTS(SELECT 1 FROM account_deletions WHERE id=? AND status='processing')";
  const statements=[
   db.prepare(`UPDATE account_deletions SET status='blocked',updated_at=? WHERE id=? AND status IN ('pending','blocked') AND EXISTS(${active})`).bind(now,id,u,u),
-  db.prepare(`UPDATE account_deletions SET status='processing',updated_at=? WHERE id=? AND status IN ('pending','blocked') AND NOT EXISTS(${active})`).bind(now,id,u,u),
+  // Maintenance serves the oldest attempt first, including jobs waiting for a writer or storage retry.
+  db.prepare(`UPDATE account_deletions SET status='processing',updated_at=? WHERE id=? AND status IN ('pending','blocked','processing') AND NOT EXISTS(${active})`).bind(now,id,u,u),
  ];
  // Queue exact storage keys in the same transaction BEFORE dropping their references.
  for(const [table,owner,key] of [['attachments','uploader_id','object_key'],['task_photos','uploader_id','object_key'],['public_profiles','pro_id','photo_key'],['account_uploads','user_id','object_key'],['portfolio_photos','pro_id','object_key']] as const){

@@ -5,6 +5,7 @@ import {publicationInput} from './public-catalog.ts';
 export async function handleProfileImports(request:Request,env:Cloudflare.Env,user:User|null,path:string):Promise<Response|null>{
     const match=path.match(/^profile\/imports(?:\/([\w-]{1,128})(?:\/(apply))?)?$/);if(!match)return null;
     if(!user)throw new ApiError('AUTH_REQUIRED',401);const db=env.DB!,id=match[1],apply=match[2];
+    if(apply&&request.method!=='POST')throw new ApiError('NOT_FOUND',404);
     if(request.method==='DELETE'&&id){await db.prepare('DELETE FROM profile_imports WHERE id=? AND user_id=?').bind(id,user.id).run();return json({ok:true});}
     const config=requireLegalReady(env);
     if(request.method==='GET'&&!id)return json({imports:(await db.prepare("SELECT id,source_url AS sourceUrl,source_kind AS sourceKind,payload,created_at AS createdAt,expires_at AS expiresAt FROM profile_imports WHERE user_id=? AND status='draft' AND expires_at>? ORDER BY created_at DESC LIMIT 20").bind(user.id,new Date().toISOString()).all()).results.map((row:Record<string,unknown>)=>({...row,payload:JSON.parse(row.payload as string)}))});

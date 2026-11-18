@@ -44,7 +44,7 @@ test('deletion winning a selection race prevents assignment and late drafts/prof
 test('late attachment storage write is removed after account cleanup has completed',async()=>{
  const f=fixture();try{const c=await f.identity('file-c'),p=await f.professional('file-p'),t=await f.task(c.cookie);await f.request(`tasks/${t.id}/bids`,'POST',{message:'Ready'},p.cookie);const objects=new Map();let fired=false;
  f.env.BUCKET={put:async(key:string,bytes:Uint8Array)=>{if(!fired){fired=true;const deletion=await requestAccountDeletion(f.env,p.user.id) as {id:string};await processAccountDeletion(f.env,deletion.id);}objects.set(key,bytes);},delete:async(key:string)=>{objects.delete(key);},get:async()=>null} as unknown as R2Bucket;
- const request=new Request(`http://localhost/api/chats/${t.id}/${p.user.id}/attachments`,{method:'POST',headers:{Origin:'http://localhost',Cookie:p.cookie,'Content-Type':'image/png','X-Client-Id':'late-upload-key','X-File-Name':'test.png'},body:new Uint8Array([137,80,78,71,13,10,26,10,1])});const {handleApi}=await import('../lib/server/api.ts');
+ const request=new Request(`http://localhost/api/chats/${t.id}/${p.user.id}/attachments`,{method:'POST',headers:{Origin:'http://localhost',Cookie:p.cookie,'Content-Type':'image/png','X-Client-Id':'late-upload-key','X-File-Name':'test.png'},body:new Uint8Array([137,80,78,71,13,10,26,10,1])});const {handleApi}=await import('./server-fixture.ts');
  const response=await handleApi(request,f.env);assert.equal(response.status,409);assert.equal(objects.size,0);
  }finally{f.sqlite.close();}
 });
