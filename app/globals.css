@@ -66,10 +66,11 @@ main { padding: 0 32px; }
 .login-button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 10px 16px; border-radius: 9px; background: var(--surface); font-size: 14px; max-width: 180px; }
 .login-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .login-button:hover { background: #ebebeb; }
-.compact-pro-link, .mobile-area-button, .mobile-filter-button, .mobile-bottom-nav, .mobile-map-toggle, .filter-short { display: none; }
-.hero { padding: 28px 0 22px; }
-.hero h1 { font-size: clamp(29px, 2.6vw, 39px); line-height: 1.15; letter-spacing: -1.35px; }
-.hero-subtitle { color: #777; font-size: 14px; margin-top: 9px; line-height: 1.5; }
+.compact-pro-link.icon-button, .mobile-area-button, .mobile-filter-button, .mobile-bottom-nav, .mobile-map-toggle, .filter-short { display: none; }
+.hero { padding: 16px 0 14px; }
+.hero-copy { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 18px; }
+.hero h1 { font-size: clamp(27px, 2.3vw, 34px); line-height: 1.15; letter-spacing: -1px; }
+.hero-subtitle { color: #777; font-size: 14px; line-height: 1.5; }
 .search-and-create { display: flex; gap: 18px; align-items: stretch; }
 .search-bar { display: flex; align-items: center; gap: 0; flex: 1; min-width: 0; height: 60px; padding: 5px; border: 2px solid var(--accent); border-radius: 12px; background: #fff; }
 .search-field { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0 14px; }
@@ -89,6 +90,17 @@ main { padding: 0 32px; }
 .task-suggestions > span { color: #757575; font-size: 12px; white-space: nowrap; }
 .task-suggestions button { min-height: 36px; padding: 6px 0; color: #777; font-size: 12px; white-space: nowrap; text-decoration: underline; text-decoration-color: #d3d3d3; text-underline-offset: 4px; }
 .task-suggestions button:hover { color: #1f1f1f; }
+.discovery-benefits { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 22px; min-height: 32px; color: #626262; font-size: 12px; }
+.discovery-benefits > span,.discovery-benefits > button { display: inline-flex; align-items: center; gap: 6px; }
+.discovery-benefits > span:first-child { color: #333; font-weight: 500; }
+.discovery-benefits > button { min-height: 32px; text-decoration: underline; text-underline-offset: 3px; }
+.discovery-benefits > button:hover { color: var(--ink); }
+.pro-context { padding: 12px 0 18px; max-width: 740px; }
+.pro-context p { color: #666; margin: 5px 0; line-height: 1.5; }
+.task-time { margin: 0 0 14px; font-size: 13px; color: #444; overflow-wrap: anywhere; }
+.task-preparation { display: grid; gap: 14px; }
+.task-preparation label { display: grid; gap: 7px; }
+.task-preparation .prepared-text { min-height: 120px; background: var(--surface); }
 .category-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 9px 0 15px; border-bottom: 1px solid var(--line); }
 .category-pills { display: flex; align-items: center; gap: 7px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .category-pills button { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 9px 13px; border-radius: 8px; font-size: 13px; white-space: nowrap; color: #5d5d5d; }
@@ -397,7 +409,7 @@ main { padding: 0 32px; }
     .header-actions { gap: 13px; }
     .main-nav { gap: 19px; }
     .main-nav button { font-size: 13px; }
-    .hero { padding: 22px 0 18px; }
+    .hero { padding: 16px 0 14px; }
     .hero h1 { font-size: 32px; }
     .search-and-create { gap: 12px; }
     .create-task-button { min-width: 170px; padding: 12px; }
@@ -413,7 +425,7 @@ main { padding: 0 32px; }
     .site-header { gap: 20px; }
     .main-nav button:last-child, .pro-link { display: none; }
     .header-actions { gap: 9px; }
-    .compact-pro-link { display: inline-grid; }
+    .compact-pro-link.icon-button { display: inline-grid; }
     .wordmark { font-size: 26px; }
     .create-task-button { min-width: 145px; font-size: 13px; }
     .location-field { display: none; }
@@ -433,7 +445,7 @@ main { padding: 0 32px; }
     .wordmark { gap: 6px; font-size: 25px; letter-spacing: -.9px; }
     .brand-symbol { width: 28px; height: 32px; border-radius: 8px; }
     .brand-symbol svg { width: 21px; height: 21px; }
-    .main-nav, .pro-link, .compact-pro-link, .header-actions .login-button { display: none; }
+    .main-nav, .pro-link, .compact-pro-link.icon-button, .header-actions .login-button { display: none; }
     .header-actions { gap: 0; }
     .language-select > svg { display: none; }
     .language-select select { min-width: 44px; min-height: 44px; font-size: 12px; }
@@ -449,6 +461,8 @@ main { padding: 0 32px; }
     .search-field input::placeholder { font-size: 14px; }
     .search-field .icon-button { min-width: 38px; width: 38px; padding: 0; }
     .location-field, .create-task-button, .task-suggestions { display: none; }
+    .discovery-benefits { flex-shrink: 0; min-height: 28px; font-size: 12px; }
+    .discovery-benefits > span:not(:first-child), .discovery-benefits > button { display: none; }
     .mobile-filter-button { display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; position: relative; border-left: 1px solid #e7e7e7; }
     .mobile-filter-button[aria-expanded="true"] { background: #ededed; border-radius: 6px; }
     .filter-indicator { position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: #1f1f1f; }

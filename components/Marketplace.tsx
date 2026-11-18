@@ -44,6 +44,8 @@ import { useAppRoute } from "../lib/client/use-app-route";
 import {growthWords} from "../lib/client/growth-text";
 import Portfolio from "./Portfolio";
 import ProcessingConsent from "./ProcessingConsent";
+import TaskPreparation from "./TaskPreparation";
+import {experienceWords} from "../lib/client/experience-text";
 import PublicProfileSettings from "./PublicProfileSettings";
 import type {PhotoDraftStore} from "./TaskPhotos";
 import { notificationPath } from "../lib/client/mobile-navigation";
@@ -124,6 +126,7 @@ export default function Marketplace() {
     const u = uxWords[lang];
     const d = discoveryWords[lang];
     const examples = exampleWords[lang];
+    const experience = experienceWords[lang];
     const { route, navigate, dismiss } = useAppRoute();
     const routeRef = useRef(route);
     useLayoutEffect(() => { routeRef.current = route; }, [route]);
@@ -171,6 +174,7 @@ export default function Marketplace() {
     const [inboxChat,setInboxChat]=useState<{taskId:string;proId:string}|null>(null);
     const [invitedProId, setInvitedProId] = useState<string | null>(null);
     const [taskDraft, setTaskDraft] = useState<Record<string, string>>({});
+    const taskDraftDirty=Object.values(taskDraft).some(value=>value.trim().length>0);
     const [publicationDirty,setPublicationDirty]=useState(false);
     const [profileDirty, setProfileDirty] = useState(false);
     const [profileDraft, setProfileDraft] = useState<Record<string, string>>(
@@ -190,7 +194,7 @@ export default function Marketplace() {
             if (
                 !photoDrafts.entries.size &&
                 !profileDirty && !publicationDirty &&
-                !Object.keys(taskDraft).length &&
+                !taskDraftDirty &&
                 ![...chatDrafts.values()].some(d => d.body || d.uploads.length || d.pendingSend || d.pendingQuote || d.quote) &&
                 ![...taskDrafts.values()].some(
                     (d) => d.message || d.bidMessage || d.comment || d.price,
@@ -202,7 +206,7 @@ export default function Marketplace() {
         };
         window.addEventListener("beforeunload", protect);
         return () => window.removeEventListener("beforeunload", protect);
-    }, [profileDirty, publicationDirty, taskDraft, photoDrafts, chatDrafts, taskDrafts]);
+    }, [profileDirty, publicationDirty, taskDraftDirty, photoDrafts, chatDrafts, taskDrafts]);
     useEffect(()=>{
         if(!('serviceWorker' in navigator))return;
         const open=(event:MessageEvent)=>{
@@ -210,12 +214,12 @@ export default function Marketplace() {
             if(!source||new URL(source.scriptURL,location.origin).href!==new URL('/sw.js',location.origin).href||event.data?.type!=='BLIZKO_OPEN_TASK')return;
             const path=notificationPath(event.data.path,location.origin);if(!path)return;
             event.ports[0]?.postMessage({handled:true});
-            const dirty=photoDrafts.entries.size||publicationDirty||profileDirty||Object.keys(taskDraft).length||[...chatDrafts.values()].some(d=>d.body||d.uploads.length||d.pendingSend||d.pendingQuote||d.quote)||[...taskDrafts.values()].some(d=>d.message||d.bidMessage||d.comment||d.price);
+            const dirty=photoDrafts.entries.size||publicationDirty||profileDirty||taskDraftDirty||[...chatDrafts.values()].some(d=>d.body||d.uploads.length||d.pendingSend||d.pendingQuote||d.quote)||[...taskDrafts.values()].some(d=>d.message||d.bidMessage||d.comment||d.price);
             if(dirty&&!window.confirm(lang==='ru'?'Перейти к уведомлению? Несохранённые изменения останутся в этой сессии.':lang==='de'?'Zur Benachrichtigung wechseln? Entwürfe bleiben in dieser Sitzung erhalten.':'Open notification? Drafts will remain in this session.'))return;
             navigate({...parseRoute(path.split('?')[1]||''),dialog:null,pro:null});
         };
         navigator.serviceWorker.addEventListener('message',open);return()=>navigator.serviceWorker.removeEventListener('message',open);
-    },[profileDirty,publicationDirty,taskDraft,lang,navigate,photoDrafts,chatDrafts,taskDrafts]);
+    },[profileDirty,publicationDirty,taskDraftDirty,lang,navigate,photoDrafts,chatDrafts,taskDrafts]);
     const profileGate = useRef(createRequestGate());
     const [ready, setReady] = useState(false);
     const [loadError, setLoadError] = useState("");
@@ -276,9 +280,10 @@ export default function Marketplace() {
             setProfileDraft({});
             setProfileDirty(false);setPublicationDirty(false);
         }
+        if(modal==='create'&&!viewerId)setTaskDraft({});
         dismiss();
         setFormError("");
-    }, [dismiss, modal]);
+    }, [dismiss, modal, viewerId]);
     const notify = useCallback((s: string) => setToast(s), []);
     useEffect(() => {
         if (!identityReady) return;
@@ -386,7 +391,7 @@ export default function Marketplace() {
         catch{if(profilesGeneration.current===generation&&profilesQuery.current===query&&actorRef.current===actor)setProfilesMoreError(true);}finally{profilesMoreLock.current=false;setProfilesMoreBusy(false);}
     }
     async function repeatOrder(task:import('../lib/server/contracts').Task){
-        if(Object.keys(taskDraft).length&&!window.confirm(lang==='ru'?'Заменить несохранённый черновик новым заказом?':lang==='de'?'Ungespeicherten Entwurf ersetzen?':'Replace the unsaved draft?'))return;
+        if(taskDraftDirty&&!window.confirm(lang==='ru'?'Заменить несохранённый черновик новым заказом?':lang==='de'?'Ungespeicherten Entwurf ersetzen?':'Replace the unsaved draft?'))return;
         const actor=me.user?.id;
         try{const result=await api<{draft:{title:string;description:string;category:Category;area:string;lat:number;lng:number;invitedProId:string}}>(`/tasks/${task.id}/reorder`);if(actorRef.current!==actor)return;pendingTask.current=null;setTaskLocked(false);setJoinedVisit(null);setPendingVisitId(null);setTaskDraft({title:result.draft.title,description:result.draft.description,category:result.draft.category,area:result.draft.area,pointLat:String(result.draft.lat),pointLng:String(result.draft.lng)});setInvitedProId(result.draft.invitedProId);notify(growth.priceNote);navigate({tab:'pros',dialog:'create',task:null,pro:null});}
         catch{if(actorRef.current===actor)notify(growth.retry);}
@@ -582,7 +587,7 @@ export default function Marketplace() {
         } catch {}
     }
     const areaName =
-        (route.areaLabel || (districtIndex < 0 ? t.nearMe : districts[districtIndex][lang])).slice(0,120);
+        (route.areaLabel || (districtIndex < 0 ? experience.selectedArea : districts[districtIndex][lang])).slice(0,120);
     function joinVisit(visit: Visit) {
         setJoinedVisit(visit);
         setPendingVisitId(visit.id);
@@ -598,6 +603,7 @@ export default function Marketplace() {
         next: ModalKind,
         taskCategory?: Category,
         invitation?: string | null,
+        signIn = false,
     ) {
         const target = invitation === undefined ? invitedProId : invitation;
         if (next === "create" && invitation !== undefined) {
@@ -605,6 +611,10 @@ export default function Marketplace() {
             if(invitation===null){setJoinedVisit(null);setPendingVisitId(null);}
         }
         if (next === "create" && taskCategory) setCategory(taskCategory);
+        if(next==='create'&&!me.user&&!signIn){
+            setTaskDraft(previous=>Object.values(previous).some(value=>value.trim())||!(query||search).trim()?previous:{title:query||search});
+            setModal('create');return;
+        }
         if (next === "pro") {
             if (!Object.keys(profileDraft).length) setProfileCoords(null);
             setReturnTask(null);
@@ -694,14 +704,13 @@ export default function Marketplace() {
         if (
             identityReady &&
             !viewerId &&
-            (modal === "create" || modal === "pro" || modal === "report")
+            (modal === "pro" || modal === "report")
         )
             requireAuth(modal);
     });
     useEffect(() => { guardIntent(); }, [identityReady, viewerId, modal]);
     function selectProfile(id: string) {
         setSelected(id);
-        if (!me.user && !exampleMode) { requireAuth("profile"); try { sessionStorage.setItem("blizko:selected-pro",id); } catch {} return; }
         navigate({ dialog: "profile", pro: id, task: null });
     }
     async function submit(
@@ -875,7 +884,7 @@ export default function Marketplace() {
         }).format(v);
     const cityName =
         districtIndex < 0
-            ? route.areaLabel || t.nearMe
+            ? route.areaLabel || experience.selectedArea
             : lang === "ru"
               ? "Москва"
               : lang === "de"
@@ -939,14 +948,14 @@ export default function Marketplace() {
                     </label>
                     <button
                         className="pro-link"
-                        onClick={() => requireAuth("pro")}
+                        onClick={() => me.user?.role==='pro'?requireAuth("pro"):setTab('tasks')}
                     >
                         {me.user?.role === "pro" ? t.account : t.become}
                     </button>
                     <button
                         className="compact-pro-link icon-button"
-                        aria-label={t.become}
-                        onClick={() => requireAuth("pro")}
+                        aria-label={me.user?.role==='pro'?t.account:t.become}
+                        onClick={() => me.user?.role==='pro'?requireAuth("pro"):setTab('tasks')}
                     >
                         <Icon name="handyman" size={20} />
                     </button>
@@ -1020,7 +1029,7 @@ export default function Marketplace() {
                                     <Icon name="pin" size={19} />
                                     <span>
                                         {cityName}
-                                        <small>{areaName}</small>
+                                        <small>{areaName===cityName?experience.changeArea:areaName}</small>
                                     </span>
                                     <Icon name="chevron" size={14} />
                                 </button>
@@ -1049,6 +1058,7 @@ export default function Marketplace() {
                                 </button>
                             ))}
                         </div>
+                        <div className="discovery-benefits"><span><Icon name="check" size={15}/>{experience.free}</span><span><Icon name="shield" size={15}/>{experience.price}</span><button type="button" onClick={()=>setModal('how')}>{experience.proof}<Icon name="arrow" size={14}/></button></div>
                         <div className="category-row">
                             <div className="category-pills">
                                 <button
@@ -1176,7 +1186,7 @@ export default function Marketplace() {
                             </div>
                         )}
 
-                        {examplesLoaded && !loadError && !profiles.length && <aside className="empty-real-results"><strong>{words.empty}</strong><button className="text-button" onClick={()=>requireAuth("create",undefined,null)}>{t.create}<Icon name="arrow" size={16}/></button></aside>}
+                        {examplesLoaded && !loadError && !profiles.length && !exampleMode && <aside className="empty-real-results"><strong>{words.empty}</strong><button className="text-button" onClick={()=>requireAuth("create",undefined,null)}>{t.create}<Icon name="arrow" size={16}/></button></aside>}
                         {exampleMode && (
                             <aside className="example-catalog-notice" aria-label={examples.title}>
                                 <div><p>{examples.notice}</p></div>
@@ -1483,7 +1493,6 @@ export default function Marketplace() {
                         {tab === "mine" && me.user?.role === "pro" && userProfile && <NeighborhoodInsights profile={userProfile} lang={lang} t={t} onJobs={openNearbyJobs} />}
                     {tab==='mine' && me.user && <section className="account-summary"><div><strong>{me.user.name}</strong><p>{me.user.role==='pro'?(lang==='ru'?'Мастер':lang==='de'?'Fachkraft':'Professional'):(lang==='ru'?'Заказчик':lang==='de'?'Auftraggeber':'Customer')}</p></div><button type="button" className="outline-button" onClick={()=>requireAuth('pro')}>{me.user.role==='pro'?(lang==='ru'?'Редактировать профиль':lang==='de'?'Profil bearbeiten':'Edit profile'):t.become}</button><button type="button" className="text-button" onClick={async()=>{try{await logoutCurrentDevice();await refreshMe();if(chatgptAvailable)window.location.assign(new URL('/signout-with-chatgpt?return_to=/',window.location.origin).href);}catch(error){notify(errorText((error as Error).message,t));}}}>{t.logout}</button></section>}
                     {tab === "mine" && <MobileInstall lang={lang} />}
-                    {tab==='tasks' && <VisitsBoard lang={lang} user={me.user} profile={userProfile} center={{lat:center[0],lng:center[1]}} category={category} initialVisitId={typeof window==='undefined'?undefined:new URLSearchParams(window.location.search).get('visit')||undefined} onAuth={()=>requireAuth('login')} onProfileSetup={()=>requireAuth('pro')} onJoin={joinVisit} />}
                     {tab==='chats' && me.user && <ChatInbox lang={lang} user={me.user} onOpen={(taskId,proId)=>{setInboxChat({taskId,proId});navigate({tab:"mine",task:taskId,dialog:null,pro:null});}} />}
                     {tab==='chats' && me.user && <NotificationFeed user={me.user} lang={lang} onOpenTask={task=>navigate({tab:'mine',task,dialog:null,pro:null})}/>}
                     {tab === "chats" && !me.user && <button className="primary-button" onClick={()=>requireAuth("login")}>{t.login}</button>}
@@ -1520,6 +1529,7 @@ export default function Marketplace() {
                         }}
                         onShare={(id) => void shareLink("task", id)}
                     />}
+                    {tab==='tasks' && <VisitsBoard lang={lang} user={me.user} profile={userProfile} center={{lat:center[0],lng:center[1]}} category={category} initialVisitId={typeof window==='undefined'?undefined:new URLSearchParams(window.location.search).get('visit')||undefined} onAuth={()=>requireAuth('login')} onProfileSetup={()=>requireAuth('pro')} onJoin={joinVisit} />}
                     </>
                 )}
             </main>
@@ -1626,7 +1636,7 @@ export default function Marketplace() {
                     closeLabel={t.close}
                     onClose={close}
                     backLabel={u.back}
-                    hasUnsavedChanges={(modal === "pro" && (profileDirty||publicationDirty)) || (modal === "create" && Object.keys(taskDraft).length>0)}
+                    hasUnsavedChanges={(modal === "pro" && (profileDirty||publicationDirty)) || (modal === "create" && taskDraftDirty)}
                     discardText={{
                         title: u.discard,
                         note: u.discardNote,
@@ -1635,9 +1645,10 @@ export default function Marketplace() {
                     }}
                     wide={modal === "profile" || modal === "how"}
                 >
-                    {(modal === "create" || modal === "pro") && !me.user && (
+                    {modal === "pro" && !me.user && (
                         <p className="empty-state">{t.loading}</p>
                     )}
+                    {modal==='create'&&!me.user&&<TaskPreparation key={`guest:${lang}`} lang={lang} draft={taskDraft} onChange={setTaskDraft} signInAvailable={providers.some(provider=>provider.available)||chatgptAvailable} onSignIn={()=>requireAuth('create',category==='all'?undefined:category,invitedProId,true)}/>}
                     {modal === "login" && (
                         <div className="auth-content">
                             <div className="modal-symbol">
@@ -1745,7 +1756,7 @@ export default function Marketplace() {
                         <>
                             <h2>{t.create}</h2>
                             <p className="muted">{d.describeHelp}</p>
-                            {Object.keys(taskDraft).length > 0 && (
+                            {taskDraftDirty && (
                                 <p className="draft-note">
                                     <Icon name="check" size={15} />
                                     {u.draft}
@@ -2128,6 +2139,7 @@ export default function Marketplace() {
                                 <Icon name="shield" />
                                 {u.detailsHidden}
                             </div>
+                            <p className="small muted">{d.priceHelp}</p>
                             <button
                                 className="primary-button full"
                                 onClick={() => requireAuth("profile")}
