@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Text, View, Image, Switch, Linking } from "react-native";
 import MapView, { Marker, Region } from "react-native-maps";
 import * as Location from "expo-location";
@@ -15,6 +15,9 @@ import {
   type Review,
 } from "./api";
 import { s, words, Button, Field, useAction, confirm, type Lang } from "./ui";
+import {nativeAnalytics} from './analytics';
+import {analyticsCategory} from '../../lib/client/analytics-preferences';
+import {bucket} from '../../lib/analytics/contract';
 import { useData } from "./data";
 import { chooseFile, upload, sharePrivate } from "./media";
 import type { ChatDetail, ChatThread } from "../../lib/client/chat-text";
@@ -65,6 +68,9 @@ export function Discovery({ lang, user, open }: Props) {
   const data = useData<{ profiles: Profile[]; nextCursor: string | null }>(
     key + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
   );
+  useEffect(()=>{
+    if(data.data&&!cursor)nativeAnalytics.emit('results_received','succeeded',{...analyticsCategory(category),result_bucket:bucket(data.data.profiles.length)});
+  },[data.data,cursor,category]);
   const [previousKey, setPreviousKey] = useState(key),
     [previousData, setPreviousData] = useState(data.data);
   if (previousKey !== key) {
@@ -90,7 +96,7 @@ export function Discovery({ lang, user, open }: Props) {
       <View style={s.pad}>
         <Field label={w.search} value={query} onChange={setQuery} />
         <View style={s.row}>
-          <Button title={w.search} primary onPress={() => setSearch(query)} />
+          <Button title={w.search} primary onPress={() => {nativeAnalytics.emit('search_submitted','started',analyticsCategory(category));setSearch(query);}} />
           <Button title={map ? w.list : w.map} onPress={() => setMap(!map)} />
           <Button
             title={w.saved}
@@ -117,7 +123,7 @@ export function Discovery({ lang, user, open }: Props) {
             }
           />
         </View>
-        <Category value={category} change={setCategory} lang={lang} all />
+        <Category value={category} change={next=>{if(next!==category)nativeAnalytics.emit('filter_changed','succeeded',analyticsCategory(next));setCategory(next);}} lang={lang} all />
         {(data.error || action.error) && (
           <Text style={s.error}>{data.error || action.error}</Text>
         )}
@@ -219,6 +225,8 @@ export function ProfileDetail({
       reviewsPage: { nextCursor: string | null };
     }>(user ? `/profiles/${id}?reviewsLimit=20` : null),
     a = useAction(lang);
+  const viewedProfile=d.data?.profile.id;
+  useEffect(()=>{if(viewedProfile)nativeAnalytics.emit('profile_viewed','succeeded');},[viewedProfile]);
   if (!user) return <Button title={w.login} onPress={() => open("account")} />;
   const p = d.data?.profile;
   return (
@@ -521,6 +529,8 @@ export function TaskDetail({ lang, user, id, open }: Props & { id: string }) {
     [price, setPrice] = useState(""),
     [rating, setRating] = useState("5");
   const file = useRef<Awaited<ReturnType<typeof chooseFile>>>(null);
+  const viewedTask=d.data?.task.id;
+  useEffect(()=>{if(viewedTask)nativeAnalytics.emit('task_viewed','succeeded');},[viewedTask]);
   const t = d.data?.task,
     owner = t?.customerId === user?.id;
   async function act(action: string, payload: any = {}) {
@@ -753,6 +763,8 @@ export function Chat({
           appointment: "",
         },
     );
+  const conversationReady=Boolean(d.data);
+  useEffect(()=>{if(conversationReady)nativeAnalytics.emit('conversation_opened','succeeded');},[conversationReady,path]);
   const file = useRef<Awaited<ReturnType<typeof chooseFile>>>(null);
   return (
     <View style={s.pad}>

@@ -9,12 +9,9 @@ export type {
   Bid,
   Review,
 } from "../../lib/server/contracts";
-export const origin = (
-  process.env.EXPO_PUBLIC_API_URL ||
-  "https://blizko-garageinc.givinghotel8.chatgpt.site"
-).replace(/\/$/, "");
-if (!/^https:\/\/[^/?#]+$/.test(origin))
-  throw new Error("HTTPS_API_ORIGIN_REQUIRED");
+import {origin} from './config';
+import {nativeAnalytics} from './analytics';
+export {origin} from './config';
 type Session = {
   accessToken: string;
   refreshToken: string;
@@ -67,6 +64,7 @@ export function headers() {
 export async function clearSession() {
   epoch++;
   session = null;
+  nativeAnalytics.setIdentity(null);
   for (const fn of listeners) fn();
   storageWrites = storageWrites
     .catch(() => {})
@@ -89,20 +87,24 @@ async function save(s: Session, generation = epoch) {
   await storageWrites;
   if (generation !== epoch) throw new ApiError("AUTH_REQUIRED", 401);
   session = s;
+  nativeAnalytics.setIdentity(s.user.id);
 }
 async function raw(path: string, init: RequestInit = {}) {
   if (!path.startsWith("/") || path.startsWith("//"))
     throw new Error("INVALID_PATH");
   const controller = new AbortController(),
     timer = setTimeout(() => controller.abort(), 25000);
+  const trace=nativeAnalytics.trace(path,init);
+  let status=0;
   try {
     const response = await fetch(`${origin}/api${path}`, {
       ...init,
       signal: controller.signal,
       credentials: "omit",
-      headers: { "Content-Type": "application/json", ...init.headers },
+      headers: { "Content-Type": "application/json", ...init.headers, ...trace?.headers },
     });
     const data = await response.json();
+    status=response.status;
     if (!response.ok)
       throw new ApiError(data.error?.code || "REQUEST_FAILED", response.status);
     return data;
@@ -110,6 +112,7 @@ async function raw(path: string, init: RequestInit = {}) {
     if (error instanceof ApiError) throw error;
     throw new ApiError("NETWORK_ERROR");
   } finally {
+    nativeAnalytics.settle(trace,status);
     clearTimeout(timer);
   }
 }
@@ -162,6 +165,7 @@ export async function api<T = any>(
 }
 export async function login(provider: string) {
   const generation = epoch;
+  nativeAnalytics.emit('sign_in','started');
   const verifier = Array.from(await Crypto.getRandomBytesAsync(32), (b) =>
       b.toString(16).padStart(2, "0"),
     ).join(""),
@@ -183,7 +187,10 @@ export async function login(provider: string) {
   if (typeof start.url !== "string" || !start.url.startsWith(origin + "/"))
     throw new Error("INVALID_AUTH_URL");
   const result = await Browser.openAuthSessionAsync(start.url, redirect);
-  if (result.type !== "success") return null;
+  if (result.type !== "success") {
+    nativeAnalytics.emit('sign_in','cancelled',{reason:'user_cancel'});
+    return null;
+  }
   if (generation !== epoch) throw new ApiError("AUTH_REQUIRED", 401);
   const callback = new URL(result.url);
   if (

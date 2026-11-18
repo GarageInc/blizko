@@ -5,6 +5,7 @@ import type { User } from "../lib/server/contracts";
 import type { Lang } from "../lib/client/i18n";
 import { api, ApiError, isUncertain } from "../lib/client/api";
 import { chatWords, chatEventText, chatErrorText, type ChatAttachment, type ChatDetail, type ChatMessage, type ChatQuote, type ChatDraft, type ChatDraftUpload, type ChatOutgoing } from "../lib/client/chat-text";
+import {webAnalytics} from '../lib/client/analytics';
 import Icon from "./Icon";
 import {useServerDraft} from "../lib/client/use-server-draft";
 import "./chat.css";
@@ -29,6 +30,8 @@ function ChatSession({ lang, user, taskId, proId, onChanged, onDraftChange, draf
     const saved = useRef(drafts?.get(draftKey)).current;
     const path = `/chats/${encodeURIComponent(taskId)}/${encodeURIComponent(proId)}`;
     const [detail, setDetail] = useState<ChatDetail | null>(null);
+    const conversationReady=Boolean(detail);
+    useEffect(()=>{if(conversationReady)webAnalytics.emit('conversation_opened','succeeded');},[conversationReady]);
     const detailRef = useRef(detail);
     detailRef.current = detail;
     const [loading, setLoading] = useState(true);

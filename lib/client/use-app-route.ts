@@ -1,4 +1,5 @@
 "use client";
+import {webAnalytics} from './analytics';
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
     defaultRoute,
@@ -9,8 +10,13 @@ import {
 export function useAppRoute() {
     const [route, setRoute] = useState(defaultRoute);
     const ref = useRef(route);
+    const depth=useRef(0);
     useEffect(() => {
+        depth.current=Number(history.state?.blizkoDepth)||0;
         const read = () => {
+            const nextDepth=Number(history.state?.blizkoDepth)||0;
+            if(nextDepth<depth.current)webAnalytics.emit('navigation_back','succeeded',{reason:'back'});
+            depth.current=nextDepth;
             const next = parseRoute(location.search);
             ref.current = next;
             setRoute(next);
@@ -29,6 +35,7 @@ export function useAppRoute() {
                 history[replace ? "replaceState" : "pushState"](
                     {
                         blizko: true,
+                        blizkoDepth: replace?depth.current:++depth.current,
                         overlay: Boolean(next.dialog || next.task),
                     },
                     "",

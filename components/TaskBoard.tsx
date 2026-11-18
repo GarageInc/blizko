@@ -3,6 +3,7 @@ import { useLayoutEffect, useCallback, useEffect, useState, useRef } from "react
 import type { Bid, Category, Message, Review, Task, User } from "../lib/server/contracts";
 import { api } from "../lib/client/api";
 import { errorText, type Text, type Lang } from "../lib/client/i18n";
+import {webAnalytics} from '../lib/client/analytics';
 import {growthWords} from "../lib/client/growth-text";
 import Icon from "./Icon";
 import { discoveryWords } from "../lib/client/discovery-text";
@@ -296,6 +297,8 @@ export default function TaskBoard({
         void api('/notifications/read',{method:'POST',body:JSON.stringify({taskId:notificationTaskId})}).then(()=>window.dispatchEvent(new Event('blizko:notifications-read'))).catch(()=>{});
     },[notificationUserId,notificationTaskId]);
     const task = detail?.task;
+    const viewedTask=task?.id===selectedId?task?.id:null;
+    useEffect(()=>{if(viewedTask)webAnalytics.emit('task_viewed','succeeded');},[viewedTask]);
     const owner = task?.customerId === user?.id;
     const assigned = task?.proId === user?.id;
     const chatTarget = chatProId || (user && (assigned || detail?.bids.some(b => b.proId === user.id)) ? user.id : owner ? task?.proId : null);
