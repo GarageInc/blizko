@@ -8,6 +8,7 @@ Adapted from `/private/var/www/shogun/pit-shogun-app/AGENTS.md`.
 - Run typecheck, relevant tests and build. Do not run ESLint unless requested.
 - Keep secrets, OAuth codes, tokens, personal addresses and raw coordinates out of logs/source/docs.
 - Log failures once at their owning boundary using operation, safe status, request ID. Do not log full request URLs/bodies.
+- Instrument new or changed user journeys according to the user-funnel logging rule below; agree event definitions before enabling collection. A written rule is not evidence that telemetry is implemented or collecting data.
 - Reference docs describe current behavior. Unfinished work belongs in docs/backlog.md.
 - Completed work is recorded in commits/PRs and release records. Do not maintain a central progress log.
 - Changes go through PRs to master. Never push production directly. No Co-Authored-By trailers or generated-by session links.
@@ -15,6 +16,20 @@ Adapted from `/private/var/www/shogun/pit-shogun-app/AGENTS.md`.
 - Map locations are approximate; never claim a GPS pin proves completed work or verified identity.
 - A review requires a completed assigned task and the owning customer; one per task.
 - Organic ranking is independent of promotion. Ten free replies per UTC day are enforced atomically server-side.
+
+## User-funnel logging
+
+Purpose: let an analyst or AI identify where a customer or professional stops progressing, without recording their private content. Apply the same event contract to web/PWA and native clients.
+
+- Cover meaningful transitions, not every click or keystroke: discovery opened → search/filter submitted → results received → anonymous profile viewed → task preparation opened/copied → sign-in started/result → task publication started/result. Professional journey: tasks viewed → task viewed → profile setup started/result → bid submitted/result → conversation opened → agreement → completion. Include explicit back/cancel, validation rejection, unavailable capability and request failure where relevant.
+- Record one structured JSON event per transition, with a versioned allowlist: `schema_version`, random `event_id`, UTC `occurred_at`, monotonic per-journey `sequence`, temporary `journey_id`, `funnel`, `step`, `event`, `outcome`, optional enumerated `reason`, `duration_ms`, coarse `device_class`, `language` and safe server `request_id`. Outcomes are `started`, `succeeded`, `failed`, `cancelled` or `unavailable`; reasons are documented codes, never exception messages or user text.
+- Use a random, short-lived, in-memory journey identifier; rotate it on logout/account change and after inactivity. It is a pseudonymous correlation key, not proof of anonymity or a distinct person. Never reuse authentication/session tokens, account IDs or device fingerprints. Reset sequence with the new journey. Correlate a client attempt with a server request only through a safe request ID.
+- Never log names, email/phone, addresses, coordinates, user IDs, professional/task/chat IDs, free-text searches, task descriptions, messages, attachments, document names, OAuth data, tokens, full URLs/query strings, IP or full user-agent. Log route/screen names and allowlisted categories/error codes; use result-count buckets instead of returned records. Validate and strip unknown fields at collection boundaries.
+- A click is an attempt, not success. Emit authoritative publication/bid/agreement/completion success only after the server confirms or commits it. Deduplicate retries by event ID, distinguish network uncertainty from a rejected action, and avoid counting both client and server events as two conversions. Backend failure still logs once at its existing owning boundary.
+- Client events are untrusted hints and may be lost, blocked or fabricated. Bound payload size, event rate and retention. Do not change business state or permissions from analytics. Do not send private task text from local preparation to an event collector. Prefer existing owned infrastructure; do not add paid analytics or third-party SDKs without authorization.
+- Collection must respect operator readiness, configured disclosure/consent, access restrictions and retention/deletion policy. Keep it disabled until those are explicitly configured; do not bypass `LEGAL_READY` for analytics. Never claim that instrumentation alone establishes legal compliance. Exports for AI must contain only the approved minimized fields and stay within the approved processing environment.
+- Verify instrumentation when implementing a journey: expected step order, success vs failure/cancel/unavailable, no events after opt-out, no forbidden content, retry deduplication and account-boundary rotation. Document event names, producer, success authority and schema changes with the feature.
+- Analyse cohorts by funnel/version, language and coarse device class. Report step-to-step conversion, time to next step, cancellation/unavailability/error rates and last observed step. A missing next event is an observed drop-off candidate, not a proven reason for leaving; delayed/offline events and multiple sessions must not be presented as distinct users or a causal UX conclusion.
 
 ---
 
