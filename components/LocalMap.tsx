@@ -147,7 +147,7 @@ export default function LocalMap({
                         iconAnchor: [36, 49],
                         popupAnchor: [0, -44],
                     }),
-                    title: `${p.demonstration ? examples.badge + " · " : ""}${grouped ? `${t.mapLegend}: ${group.length}` : p.name}`,
+                    title: grouped ? `${t.mapLegend}: ${group.length}` : p.name,
                     keyboard: true,
                     zIndexOffset: active ? 1000 : 100,
                 }).addTo(markers.current);
@@ -160,7 +160,7 @@ export default function LocalMap({
                     for (const profile of group) {
                         const button = document.createElement("button");
                         button.type = "button";
-                        button.textContent = `${profile.demonstration ? examples.badge + " · " : ""}${profile.name} · ${profile.reviewCount ? `★ ${profile.rating.toFixed(1)}` : t.noRating}`;
+                        button.textContent = `${profile.name} · ${profile.reviewCount ? `★ ${profile.rating.toFixed(1)}` : t.noRating}`;
                         button.addEventListener("click", () => {
                             map.current?.closePopup();
                             selectRef.current(profile.id);
