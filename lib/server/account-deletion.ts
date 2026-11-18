@@ -13,6 +13,7 @@ export async function requestAccountDeletion(env:Cloudflare.Env,userId:string){
   db.prepare(`UPDATE users SET account_state='deleting' WHERE id=? AND account_state='active' AND ${guard}`).bind(userId,userId),
   ...hashes.map(a=>db.prepare(`INSERT OR IGNORE INTO deleted_identities(provider,subject_hash,created_at) SELECT ?,?,? WHERE ${guard}`).bind(a.provider,a.digest,now,userId)),
   db.prepare(`DELETE FROM sessions WHERE user_id=? AND ${guard}`).bind(userId,userId),
+  db.prepare(`UPDATE mobile_sessions SET revoked_at=COALESCE(revoked_at,?) WHERE user_id=? AND ${guard}`).bind(now,userId,userId),
   db.prepare(`DELETE FROM push_subscriptions WHERE user_id=? AND ${guard}`).bind(userId,userId),
   db.prepare(`UPDATE profiles SET hidden=1,available=0 WHERE id=? AND ${guard}`).bind(userId,userId),
   db.prepare(`UPDATE public_profiles SET published=0 WHERE pro_id=? AND ${guard}`).bind(userId,userId),
@@ -33,10 +34,11 @@ export async function processAccountDeletion(env:Cloudflare.Env,id:string,limit=
   db.prepare(`UPDATE account_deletions SET status='processing',updated_at=? WHERE id=? AND status IN ('pending','blocked') AND NOT EXISTS(${active})`).bind(now,id,u,u),
  ];
  // Queue exact storage keys in the same transaction BEFORE dropping their references.
- for(const [table,owner,key] of [['attachments','uploader_id','object_key'],['task_photos','uploader_id','object_key'],['public_profiles','pro_id','photo_key'],['account_uploads','user_id','object_key']] as const){
+ for(const [table,owner,key] of [['attachments','uploader_id','object_key'],['task_photos','uploader_id','object_key'],['public_profiles','pro_id','photo_key'],['account_uploads','user_id','object_key'],['portfolio_photos','pro_id','object_key']] as const){
   statements.push(db.prepare(`INSERT OR IGNORE INTO account_deletion_objects(id,key,request_id,status,attempts) SELECT lower(hex(randomblob(16))),${key},?,'queued',0 FROM ${table} WHERE ${owner}=? AND ${key} IS NOT NULL AND ${key}!='' AND ${guard}`).bind(id,u,id));
  }
  const cleanup:[string,unknown[]][]=[
+  ['DELETE FROM portfolio_photos WHERE pro_id=?',[u]],
   ['DELETE FROM attachments WHERE uploader_id=?',[u]],['DELETE FROM task_photos WHERE uploader_id=?',[u]],['DELETE FROM public_profiles WHERE pro_id=?',[u]],
   ['DELETE FROM profile_imports WHERE user_id=?',[u]],['DELETE FROM user_drafts WHERE user_id=?',[u]],['DELETE FROM checkins WHERE pro_id=? OR task_id IN(SELECT id FROM tasks WHERE customer_id=?)',[u,u]],
   ['DELETE FROM push_subscriptions WHERE user_id=?',[u]],['DELETE FROM notification_outbox WHERE user_id=?',[u]],['DELETE FROM chat_reads WHERE user_id=?',[u]],['DELETE FROM entitlements WHERE user_id=?',[u]],
@@ -53,7 +55,7 @@ export async function processAccountDeletion(env:Cloudflare.Env,id:string,limit=
   ["DELETE FROM email_outbox WHERE subscription_id IN(SELECT id FROM email_subscriptions WHERE email IN(SELECT lower(email) FROM oauth_accounts WHERE user_id=? AND email_verified=1))",[u]],
   ["UPDATE email_subscriptions SET status='unsubscribed',email='deleted-'||id||'@example.invalid',advertising_consent=0,processing_consent=0,confirmation_hash=NULL,confirmation_expires_at=NULL,unsubscribe_ciphertext=NULL,unsubscribed_at=COALESCE(unsubscribed_at,?) WHERE email IN(SELECT lower(email) FROM oauth_accounts WHERE user_id=? AND email_verified=1)",[now,u]],
   ["DELETE FROM account_uploads WHERE user_id=? AND status='finished'",[u]],
-  ['DELETE FROM oauth_accounts WHERE user_id=?',[u]],['DELETE FROM sessions WHERE user_id=?',[u]],
+  ['DELETE FROM mobile_sessions WHERE user_id=?',[u]],['DELETE FROM mobile_auth_requests WHERE user_id=?',[u]],['DELETE FROM oauth_accounts WHERE user_id=?',[u]],['DELETE FROM sessions WHERE user_id=?',[u]],
   ["UPDATE users SET name='Удалённый аккаунт',avatar_url=NULL WHERE id=?",[u]],
  ];
  for(const [sql,args] of cleanup)statements.push(db.prepare(`${sql.replace(' WHERE ',' WHERE (')}) AND ${guard}`).bind(...args,id));

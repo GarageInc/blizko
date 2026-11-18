@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import Image from "next/image";
+import { useCallback, useLayoutEffect, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../lib/client/api";
 import { preparePhoto, PhotoPreparationError, updatePhotoDraft, type PhotoDraftStore, type PhotoUpload } from "../lib/client/prepare-photo";
 import type { User } from "../lib/server/contracts";
@@ -18,7 +19,7 @@ export default function TaskPhotos(props: Props) {
 }
 function PhotoSession({ taskId, user, lang, canUpload, store, onChanged, onDraftChange }: Props) {
     const w = words[lang], key = `${user?.id || "guest"}:${taskId}`;
-    const generation = useRef(store.generation).current;
+    const [generation] = useState(store.generation);
     const [photos, setPhotos] = useState<Photo[]>([]), [error, setError] = useState("");
     const [, rerender] = useState(0);
     const uploads = store.entries.get(key) || [];
@@ -27,21 +28,23 @@ function PhotoSession({ taskId, user, lang, canUpload, store, onChanged, onDraft
     const controllers = useRef(new Map<string, AbortController>());
     const input = useRef<HTMLInputElement>(null);
     const changed = useRef(onChanged), draftChanged = useRef(onDraftChange), uploadAllowed = useRef(canUpload);
-    changed.current = onChanged; draftChanged.current = onDraftChange; uploadAllowed.current = canUpload;
+    useLayoutEffect(() => { changed.current = onChanged; draftChanged.current = onDraftChange; uploadAllowed.current = canUpload; }, [onChanged, onDraftChange, canUpload]);
     const refresh = useRef<() => void>(() => {});
-    const current = () => alive.current && store.generation === generation;
-    function notifyDraft() { if (current()) { rerender(value => value + 1); draftChanged.current?.(); } }
+    const current = useCallback(() => alive.current && store.generation === generation, [store, generation]);
+    const notifyDraft = useCallback(() => { if (current()) { rerender(value => value + 1); draftChanged.current?.(); } }, [current]);
     function update(clientId: string, patch: Partial<PhotoUpload> | null) {
         if (!current() || !updatePhotoDraft(store, key, generation, clientId, patch)) return false;
         notifyDraft(); return true;
     }
     useEffect(() => {
         alive.current = true;
+        const activeControllers = controllers.current;
         let active = false;
         const controller = new AbortController();
         for (const item of store.entries.get(key) || []) {
             if (item.state !== "error") updatePhotoDraft(store, key, generation, item.clientId, { state: "error", error: "PHOTO_INTERRUPTED" });
         }
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Recover interrupted external upload queue on mount, then notify subscribers of the reconciled state.
         notifyDraft();
         const load = async () => {
             if (!user || !current() || active || document.visibilityState !== "visible" || !navigator.onLine) return;
@@ -60,14 +63,14 @@ function PhotoSession({ taskId, user, lang, canUpload, store, onChanged, onDraft
         return () => {
             alive.current = false; controller.abort(); clearInterval(timer);
             document.removeEventListener("visibilitychange", visible); window.removeEventListener("online", visible);
-            for (const request of controllers.current.values()) request.abort();
+            for (const request of activeControllers.values()) request.abort();
             let touched = false;
             for (const item of store.entries.get(key) || []) {
                 if (item.state !== "error") touched = updatePhotoDraft(store, key, generation, item.clientId, { state: "error", error: "PHOTO_INTERRUPTED" }) || touched;
             }
             if (touched) draftChanged.current?.();
         };
-    }, [taskId, user?.id, store, generation, key]);
+    }, [taskId, user, store, generation, key, current, notifyDraft]);
     useEffect(() => {
         if (canUpload) return;
         for (const controller of controllers.current.values()) controller.abort();
@@ -154,7 +157,7 @@ function PhotoSession({ taskId, user, lang, canUpload, store, onChanged, onDraft
     }
     return <section className="task-photos"><h3>{w.title}</h3>{!user ? <p>{w.login}</p> : <>
         <p className="small muted">{canUpload ? w.hint : !photos.length ? w.empty : ""}</p>
-        <div className="task-photo-grid">{photos.map(photo => <figure key={photo.id}><a href={`/api/task-photos/${encodeURIComponent(photo.id)}`} target="_blank" rel="noopener noreferrer"><img src={`/api/task-photos/${encodeURIComponent(photo.id)}`} alt={photo.name} width={240} height={180} loading="lazy" /></a>{canUpload && <button type="button" onClick={() => void remove(photo)}>{w.remove}</button>}</figure>)}</div>
+        <div className="task-photo-grid">{photos.map(photo => <figure key={photo.id}><a href={`/api/task-photos/${encodeURIComponent(photo.id)}`} target="_blank" rel="noopener noreferrer"><Image unoptimized src={`/api/task-photos/${encodeURIComponent(photo.id)}`} alt={photo.name} width={240} height={180} loading="lazy" /></a>{canUpload && <button type="button" onClick={() => void remove(photo)}>{w.remove}</button>}</figure>)}</div>
         {canUpload && <><input ref={input} type="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" hidden onChange={event => { choose(event.target.files); event.target.value = ""; }} /><button type="button" className="outline-button" disabled={busy || photos.length + uploads.length >= 6} onClick={() => input.current?.click()}>{busy ? w.uploading : w.add}</button></>}
         {uploads.length > 0 && <ul className="bz-upload-list" aria-label={w.queue}>{uploads.map(item => <li key={item.clientId}><div style={{ minWidth: 0, overflowWrap: "anywhere" }}><strong>{item.original.name}</strong><p role={item.state === "error" ? "alert" : "status"}>{item.state === "error" ? errorText(item.error) : item.state === "preparing" ? w.preparing : item.state === "uploading" ? w.uploading : w.queued}</p></div><div>{item.state === "error" && canUpload && <button type="button" className="text-button" disabled={busy} onClick={() => void process([item.clientId])}>{w.retry}</button>}<button type="button" className="text-button" onClick={() => { controllers.current.get(item.clientId)?.abort(); update(item.clientId, null); refresh.current(); }}>{w.removeDraft}</button></div></li>)}</ul>}
         {uploads.length > 0 && !canUpload && <p className="small muted">{w.locked}</p>}

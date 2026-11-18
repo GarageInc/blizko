@@ -1,5 +1,13 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import Image from "next/image";
+// Marketplace links intentionally leave the document so beforeunload protects unsaved drafts.
+function DocumentLink(props: React.ComponentProps<"a">) { return <a {...props}/>; }
+class PhotoDraftQueue implements PhotoDraftStore {
+    generation = 0;
+    entries: PhotoDraftStore['entries'] = new Map();
+    reset() { this.generation++; this.entries.clear(); }
+}
+import { useEffectEvent, useLayoutEffect, useCallback, useEffect, useMemo, useState, useRef } from "react";
 import dynamic from "next/dynamic";
 import type {
     Profile,
@@ -34,6 +42,8 @@ import { exampleWords } from "../lib/client/example-text";
 import { discoveryWords, taskSuggestions } from "../lib/client/discovery-text";
 import { useAppRoute } from "../lib/client/use-app-route";
 import {growthWords} from "../lib/client/growth-text";
+import Portfolio from "./Portfolio";
+import ProcessingConsent from "./ProcessingConsent";
 import PublicProfileSettings from "./PublicProfileSettings";
 import type {PhotoDraftStore} from "./TaskPhotos";
 import { notificationPath } from "../lib/client/mobile-navigation";
@@ -116,7 +126,7 @@ export default function Marketplace() {
     const examples = exampleWords[lang];
     const { route, navigate, dismiss } = useAppRoute();
     const routeRef = useRef(route);
-    routeRef.current = route;
+    useLayoutEffect(() => { routeRef.current = route; }, [route]);
     const entryLocator = useRef(createEntryLocator());
     const locationGate = useRef(createRequestGate());
     const mounted = useRef(false);
@@ -146,6 +156,7 @@ export default function Marketplace() {
             if (Number.isInteger(parsed) && parsed >= 0 && parsed < 4294967296) seed = parsed;
             sessionStorage.setItem("blizko:example-seed:v1", String(seed));
         } catch {}
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Read the session example seed after hydration; deterministic seed is used for SSR.
         setExampleSeed(seed);
     }, []);
     const [identityReady, setIdentityReady] = useState(false);
@@ -165,23 +176,23 @@ export default function Marketplace() {
     const [profileDraft, setProfileDraft] = useState<Record<string, string>>(
         {},
     );
-    const taskDrafts = useRef<TaskDrafts>(new Map());
+    const [taskDrafts] = useState<TaskDrafts>(() => new Map());
     const [mapPoint,setMapPoint]=useState<{lat:number;lng:number;west?:number;south?:number;east?:number;north?:number}|null>(null);
     const [searchViewport,setSearchViewport]=useState<typeof mapPoint>(null);
     const [unread,setUnread]=useState(0);
     const [taskLocked,setTaskLocked]=useState(false);
     const pendingTask=useRef<{fingerprint:string;clientId:string}|null>(null);
     const words = {ru:{messages:"Сообщения",empty:"Опишите задачу и удобное время",here:"Искать здесь",point:"Укажите точку на карте или координаты",time:"Когда нужна помощь?",account:"Аккаунт"},en:{messages:"Messages",empty:"Describe your task and preferred time",here:"Search here",point:"Choose a map point or enter coordinates",time:"When do you need help?",account:"Account"},de:{messages:"Nachrichten",empty:"Aufgabe und Wunschtermin beschreiben",here:"Hier suchen",point:"Kartenpunkt wählen oder Koordinaten eingeben",time:"Wann benötigen Sie Hilfe?",account:"Konto"}}[lang];
-    const chatDrafts=useRef(new Map<string,ChatDraft>());
-    const photoDrafts=useRef<PhotoDraftStore>({generation:0,entries:new Map()});
+    const [chatDrafts]=useState(() => new Map<string,ChatDraft>());
+    const [photoDrafts]=useState(() => new PhotoDraftQueue());
     useEffect(() => {
         const protect = (event: BeforeUnloadEvent) => {
             if (
-                !photoDrafts.current.entries.size &&
+                !photoDrafts.entries.size &&
                 !profileDirty && !publicationDirty &&
                 !Object.keys(taskDraft).length &&
-                ![...chatDrafts.current.values()].some(d => d.body || d.uploads.length || d.pendingSend || d.pendingQuote || d.quote) &&
-                ![...taskDrafts.current.values()].some(
+                ![...chatDrafts.values()].some(d => d.body || d.uploads.length || d.pendingSend || d.pendingQuote || d.quote) &&
+                ![...taskDrafts.values()].some(
                     (d) => d.message || d.bidMessage || d.comment || d.price,
                 )
             )
@@ -191,7 +202,7 @@ export default function Marketplace() {
         };
         window.addEventListener("beforeunload", protect);
         return () => window.removeEventListener("beforeunload", protect);
-    }, [profileDirty, publicationDirty, taskDraft]);
+    }, [profileDirty, publicationDirty, taskDraft, photoDrafts, chatDrafts, taskDrafts]);
     useEffect(()=>{
         if(!('serviceWorker' in navigator))return;
         const open=(event:MessageEvent)=>{
@@ -199,12 +210,12 @@ export default function Marketplace() {
             if(!source||new URL(source.scriptURL,location.origin).href!==new URL('/sw.js',location.origin).href||event.data?.type!=='BLIZKO_OPEN_TASK')return;
             const path=notificationPath(event.data.path,location.origin);if(!path)return;
             event.ports[0]?.postMessage({handled:true});
-            const dirty=photoDrafts.current.entries.size||publicationDirty||profileDirty||Object.keys(taskDraft).length||[...chatDrafts.current.values()].some(d=>d.body||d.uploads.length||d.pendingSend||d.pendingQuote||d.quote)||[...taskDrafts.current.values()].some(d=>d.message||d.bidMessage||d.comment||d.price);
+            const dirty=photoDrafts.entries.size||publicationDirty||profileDirty||Object.keys(taskDraft).length||[...chatDrafts.values()].some(d=>d.body||d.uploads.length||d.pendingSend||d.pendingQuote||d.quote)||[...taskDrafts.values()].some(d=>d.message||d.bidMessage||d.comment||d.price);
             if(dirty&&!window.confirm(lang==='ru'?'Перейти к уведомлению? Несохранённые изменения останутся в этой сессии.':lang==='de'?'Zur Benachrichtigung wechseln? Entwürfe bleiben in dieser Sitzung erhalten.':'Open notification? Drafts will remain in this session.'))return;
             navigate({...parseRoute(path.split('?')[1]||''),dialog:null,pro:null});
         };
         navigator.serviceWorker.addEventListener('message',open);return()=>navigator.serviceWorker.removeEventListener('message',open);
-    },[profileDirty,publicationDirty,taskDraft,lang,navigate]);
+    },[profileDirty,publicationDirty,taskDraft,lang,navigate,photoDrafts,chatDrafts,taskDrafts]);
     const profileGate = useRef(createRequestGate());
     const [ready, setReady] = useState(false);
     const [loadError, setLoadError] = useState("");
@@ -213,8 +224,9 @@ export default function Marketplace() {
         bidsToday: 0,
         dailyBidLimit: 10,
     });
-    const actorRef = useRef(me.user?.id);
-    actorRef.current = me.user?.id;
+    const viewerId = me.user?.id;
+    const actorRef = useRef(viewerId);
+    useLayoutEffect(() => { actorRef.current = me.user?.id; }, [me.user?.id]);
     const [providers, setProviders] = useState<AuthProvider[]>([]);
     const [demoAvailable, setDemoAvailable] = useState(false);
     const [chatgptAvailable, setChatgptAvailable] = useState(false);
@@ -251,7 +263,7 @@ export default function Marketplace() {
     const [selected, setSelected] = useState<string | null>(null);
     const [reviews, setReviews] = useState<Review[]>([]);
     const [reviewsCursor,setReviewsCursor]=useState<string|null>(null),[worksCursor,setWorksCursor]=useState<string|null>(null),[detailMoreBusy,setDetailMoreBusy]=useState(false);
-    const detailMoreLock=useRef(false),selectedDetailRef=useRef(selected);selectedDetailRef.current=selected;
+    const detailMoreLock=useRef(false),selectedDetailRef=useRef(selected);useLayoutEffect(() => { selectedDetailRef.current = selected; }, [selected]);
     const [works, setWorks] = useState<WorkPoint[]>([]);
     const mobileView = route.view;
     const setMobileView = (view: "map" | "list") => navigate({ view });
@@ -289,18 +301,19 @@ export default function Marketplace() {
                 if (mounted.current && current()) notify(t.geoDenied);
             });
         });
-    }, [identityReady, me.user?.id, navigate, notify, t.geoDenied]);
+    }, [identityReady, viewerId, navigate, notify, t.geoDenied]);
     useEffect(() => {
         let stopped=false,active=false;
         const refresh=async()=>{
-            if(active||!me.user||document.visibilityState!=="visible"||!navigator.onLine)return;
+            if(active||!viewerId||document.visibilityState!=="visible"||!navigator.onLine)return;
             active=true;
             try {const [chats,notifications]=await Promise.all([api<{threads:{unread:number}[]}>("/chats"),api<{unread:number}>("/notifications")]);if(!stopped)setUnread(Math.max(chats.threads.reduce((sum,thread)=>sum+thread.unread,0),notifications.unread));}catch{}finally{active=false;}
         };
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset unread state for a new remote viewer before refreshing notifications.
         setUnread(0);void refresh();const timer=setInterval(()=>void refresh(),30000);
         document.addEventListener("visibilitychange",refresh);window.addEventListener("online",refresh);window.addEventListener("blizko:notifications-read",refresh);
         return()=>{stopped=true;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("online",refresh);window.removeEventListener("blizko:notifications-read",refresh);};
-    },[me.user?.id,tab]);
+    },[viewerId,tab]);
     const refreshMe = useCallback(async () => {
         const current = identityGate.current.begin();
         try {
@@ -312,7 +325,9 @@ export default function Marketplace() {
         }
     }, []);
     const loadProfiles = useCallback(async () => {
-        const current = profileGate.current.begin();profilesGeneration.current++;
+        const requestedActor = viewerId;
+        const requestCurrent = profileGate.current.begin();
+        const current = () => requestCurrent() && actorRef.current === requestedActor;profilesGeneration.current++;
         setExamplesLoaded(false);
         setLoadError("");
         try {
@@ -341,22 +356,22 @@ export default function Marketplace() {
             if (current()) setReady(true);
         }
     }, [
-        center[0],
-        center[1],
+        center,
         route.radiusKm,
         category,
         onlyAvailable,
         onlyVerified,
         sort,
-        me.user?.id,
+        viewerId,
         search,
         onlyFavorites,searchViewport,
     ]);
     useEffect(()=>{
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset favorites when authenticated identity changes; stale responses are gated.
         let active=true;const version=++favoriteVersion.current;setFavoriteIds([]);setOnlyFavorites(false);
-        if(me.user)void api<{ids:string[]}>('/favorites').then(result=>{if(active&&favoriteVersion.current===version)setFavoriteIds(result.ids);}).catch(()=>{});
+        if(viewerId)void api<{ids:string[]}>('/favorites').then(result=>{if(active&&favoriteVersion.current===version)setFavoriteIds(result.ids);}).catch(()=>{});
         return()=>{active=false;};
-    },[me.user?.id]);
+    },[viewerId]);
     async function toggleFavorite(id:string){
         if(!me.user){requireAuth('login');return;}
         if(favoriteLock.current)return;favoriteLock.current=true;favoriteVersion.current++;const actor=me.user.id,was=favoriteIds.includes(id);setFavoriteBusy(id);
@@ -377,35 +392,39 @@ export default function Marketplace() {
         catch{if(actorRef.current===actor)notify(growth.retry);}
     }
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Start external catalog loading and publish its pending status.
         void loadProfiles();
     }, [loadProfiles]);
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear prior account drafts and privileged profile state on identity change.
         pendingTask.current=null;setTaskLocked(false);
-        setJoinedVisit(null);setPendingVisitId(null);setInboxChat(null);setInvitedProId(null);chatDrafts.current.clear();photoDrafts.current.generation++;photoDrafts.current.entries.clear();
+        setJoinedVisit(null);setPendingVisitId(null);setInboxChat(null);setInvitedProId(null);chatDrafts.clear();photoDrafts.reset();
         setOwnProfile(null);
-        taskDrafts.current.clear();
+        taskDrafts.clear();
         setTaskDraft({});
         setProfileDraft({});
         setProfileDirty(false);setPublicationDirty(false);
         let stale = false;
-        if (me.user)
+        if (viewerId)
             void api<{ profile: Profile | null; }>("/profile")
                 .then((r) => {
                     if (!stale) {
                         setOwnProfile(r.profile);
-                        setOwnProfileActor(me.user?.id || null);
+                        setOwnProfileActor(viewerId || null);
                     }
                 })
                 .catch(() => {});
         return () => {
             stale = true;
         };
-    }, [me.user?.id]);
+    }, [viewerId, photoDrafts, chatDrafts, taskDrafts]);
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Synchronize UI selection with browser route changes.
         if (route.pro) setSelected(route.pro);
         setQuery(route.q);
     }, [route.pro, route.q]);
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Initialize browser language and remote authentication only after hydration.
         setLang(detectLanguage());
         void refreshMe();
         void api<{
@@ -432,6 +451,7 @@ export default function Marketplace() {
     useEffect(() => {
         const code = new URLSearchParams(location.search).get("authError");
         if (code) {
+            // eslint-disable-next-line react-hooks/set-state-in-effect -- Consume the external OAuth error once after hydration.
             setToast(errorText(code, t));
             const url = new URL(location.href);
             url.searchParams.delete("authError");
@@ -439,10 +459,11 @@ export default function Marketplace() {
         }
     }, [t]);
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear validation when navigation opens another dialog.
         setFormError("");
     }, [modal]);
     const exampleMode = !onlyFavorites && shouldShowExampleCatalog({ loaded: examplesLoaded, failed: Boolean(loadError), realCount: profiles.length, enabled: examplesEnabled });
-    const exampleCatalog = useMemo(() => createExampleCatalog(center, lang, exampleSeed), [center[0], center[1], lang, exampleSeed]);
+    const exampleCatalog = useMemo(() => createExampleCatalog(center, lang, exampleSeed), [center, lang, exampleSeed]);
     const catalogProfiles = useMemo(() => exampleMode ? exampleCatalog.map((entry) => entry.profile) : profiles, [exampleMode, exampleCatalog, profiles]);
     const selectedExample = exampleMode ? exampleCatalog.find((entry) => entry.profile.id === selected) : undefined;
     const shown = useMemo(() => {
@@ -475,7 +496,6 @@ export default function Marketplace() {
             );
     }, [
         catalogProfiles,
-        t,
         lang,
         search,
         category,
@@ -498,6 +518,7 @@ export default function Marketplace() {
             ? visibleProfile(detailProfile, Boolean(me.user), lang)
             : allProfiles.find((p) => p.id === selected) || null;
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset selected profile paging before the new remote request.
         setReviews([]);setReviewsCursor(null);setWorksCursor(null);
         setWorks([]);
         setDetailProfile(null);
@@ -506,7 +527,7 @@ export default function Marketplace() {
             setDetailLoading(false);
             return;
         }
-        if (!me.user) {
+        if (!viewerId) {
             let stale = false;
             api<{ profiles: Profile[]; }>(
                 `/profiles?profileId=${encodeURIComponent(selected)}`,
@@ -545,7 +566,7 @@ export default function Marketplace() {
         return () => {
             stale = true;
         };
-    }, [selected, t, notify, me.user?.id]);
+    }, [selected, t, notify, viewerId]);
     async function moreProfileDetail(kind:'reviews'|'works'){
         const cursor=kind==='reviews'?reviewsCursor:worksCursor,id=selected,actor=me.user?.id;
         if(!cursor||!id||!actor||detailMoreLock.current)return;detailMoreLock.current=true;setDetailMoreBusy(true);
@@ -560,6 +581,8 @@ export default function Marketplace() {
             localStorage.setItem("blizko:language", next);
         } catch {}
     }
+    const areaName =
+        (route.areaLabel || (districtIndex < 0 ? t.nearMe : districts[districtIndex][lang])).slice(0,120);
     function joinVisit(visit: Visit) {
         setJoinedVisit(visit);
         setPendingVisitId(visit.id);
@@ -619,8 +642,8 @@ export default function Marketplace() {
             setModal("login");
         }
     }
-    useEffect(() => {
-        if (!me.user || !ready) return;
+    const restoreIntent = useEffectEvent(() => {
+        if (!viewerId || !ready) return;
         try {
             const intent = sessionStorage.getItem("blizko:intent");
             sessionStorage.removeItem("blizko:intent");
@@ -643,7 +666,7 @@ export default function Marketplace() {
             if (visitId) {
                 setPendingVisitId(visitId);
                 void api<{ visits: Visit[] }>(`/visits?visitId=${encodeURIComponent(visitId)}`).then(result => {
-                    if (actorRef.current !== me.user?.id) return;
+                    if (actorRef.current !== viewerId) return;
                     const visit = result.visits[0];
                     setJoinedVisit(visit || null);
                     if (visit) {
@@ -664,15 +687,18 @@ export default function Marketplace() {
             } else if (intent === "create" || intent === "pro")
                 navigate({ dialog: intent, pro: null, task: null });
         } catch {}
-    }, [me.user?.id, ready]);
-    useEffect(() => {
+    });
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Consume pending browser intent after session readiness; Effect Event supplies current route helpers.
+    useEffect(() => { restoreIntent(); }, [viewerId, ready]);
+    const guardIntent = useEffectEvent(() => {
         if (
             identityReady &&
-            !me.user &&
+            !viewerId &&
             (modal === "create" || modal === "pro" || modal === "report")
         )
             requireAuth(modal);
-    }, [identityReady, me.user?.id, modal]);
+    });
+    useEffect(() => { guardIntent(); }, [identityReady, viewerId, modal]);
     function selectProfile(id: string) {
         setSelected(id);
         if (!me.user && !exampleMode) { requireAuth("profile"); try { sessionStorage.setItem("blizko:selected-pro",id); } catch {} return; }
@@ -690,6 +716,7 @@ export default function Marketplace() {
         setBusy(true);
         setFormError("");
         try {
+            if(values.processingGate!=="ready")throw new Error("LEGAL_SETUP_REQUIRED");
             const selectedArea =
                 districts.find(
                     (d) =>
@@ -727,6 +754,7 @@ export default function Marketplace() {
                           invitedProId,
                           visitId: pendingVisitId,
                       };
+            Object.assign(body,{processingConsent:values.processingConsent==="true",processingVersion:values.processingVersion});
             if(path === "/tasks" && taskLocked && pendingTask.current) body=JSON.parse(pendingTask.current.fingerprint);
             if(path === "/tasks") { const fingerprint=JSON.stringify(body); if(pendingTask.current?.fingerprint!==fingerprint) pendingTask.current={fingerprint,clientId:crypto.randomUUID()}; Object.assign(body,{clientId:pendingTask.current.clientId}); }
             const result = await api<{ task?: { id: string; }; }>(path, {
@@ -845,8 +873,6 @@ export default function Marketplace() {
             currency: "RUB",
             maximumFractionDigits: 0,
         }).format(v);
-    const areaName =
-        (route.areaLabel || (districtIndex < 0 ? t.nearMe : districts[districtIndex][lang])).slice(0,120);
     const cityName =
         districtIndex < 0
             ? route.areaLabel || t.nearMe
@@ -867,13 +893,13 @@ export default function Marketplace() {
                 {u.skip}
             </a>
             <header className="site-header">
-                <a className="wordmark" href="/" aria-label="Blizko">
+                <DocumentLink className="wordmark" href="/" aria-label="Blizko">
                     <span className="brand-symbol">
                         <Icon name="pin" size={25} />
                     </span>
                     {t.brand}
 
-                </a>
+                </DocumentLink>
                 {tab === "pros" && <button className="mobile-area-button" onClick={() => setModal("area")} aria-label={`${t.changeArea}: ${cityName}, ${areaName}`}>
                     <Icon name="pin" size={16} /><span>{areaName || cityName}</span><Icon name="chevron" size={13} />
                 </button>}
@@ -1243,7 +1269,7 @@ export default function Marketplace() {
                                                                     {p.name}
                                                                 </h3>
                                                             </button>
-                                                            {p.demonstration && <span className="example-badge card-example-badge">{examples.badge}</span>}
+                                                            
                                                             {!p.demonstration && p.completedCount >
                                                                 0 && (
                                                                 <Icon
@@ -1455,14 +1481,14 @@ export default function Marketplace() {
                 ) : (
                     <>
                         {tab === "mine" && me.user?.role === "pro" && userProfile && <NeighborhoodInsights profile={userProfile} lang={lang} t={t} onJobs={openNearbyJobs} />}
-                    {tab==='mine' && me.user && <section className="account-summary"><div><strong>{me.user.name}</strong><p>{me.user.role==='pro'?(lang==='ru'?'Мастер':lang==='de'?'Fachkraft':'Professional'):(lang==='ru'?'Заказчик':lang==='de'?'Auftraggeber':'Customer')}</p></div><button type="button" className="outline-button" onClick={()=>requireAuth('pro')}>{me.user.role==='pro'?(lang==='ru'?'Редактировать профиль':lang==='de'?'Profil bearbeiten':'Edit profile'):t.become}</button><button type="button" className="text-button" onClick={async()=>{try{await logoutCurrentDevice();await refreshMe();if(chatgptAvailable)window.location.href='/signout-with-chatgpt?return_to=/';}catch(error){notify(errorText((error as Error).message,t));}}}>{t.logout}</button></section>}
+                    {tab==='mine' && me.user && <section className="account-summary"><div><strong>{me.user.name}</strong><p>{me.user.role==='pro'?(lang==='ru'?'Мастер':lang==='de'?'Fachkraft':'Professional'):(lang==='ru'?'Заказчик':lang==='de'?'Auftraggeber':'Customer')}</p></div><button type="button" className="outline-button" onClick={()=>requireAuth('pro')}>{me.user.role==='pro'?(lang==='ru'?'Редактировать профиль':lang==='de'?'Profil bearbeiten':'Edit profile'):t.become}</button><button type="button" className="text-button" onClick={async()=>{try{await logoutCurrentDevice();await refreshMe();if(chatgptAvailable)window.location.assign(new URL('/signout-with-chatgpt?return_to=/',window.location.origin).href);}catch(error){notify(errorText((error as Error).message,t));}}}>{t.logout}</button></section>}
                     {tab === "mine" && <MobileInstall lang={lang} />}
                     {tab==='tasks' && <VisitsBoard lang={lang} user={me.user} profile={userProfile} center={{lat:center[0],lng:center[1]}} category={category} initialVisitId={typeof window==='undefined'?undefined:new URLSearchParams(window.location.search).get('visit')||undefined} onAuth={()=>requireAuth('login')} onProfileSetup={()=>requireAuth('pro')} onJoin={joinVisit} />}
                     {tab==='chats' && me.user && <ChatInbox lang={lang} user={me.user} onOpen={(taskId,proId)=>{setInboxChat({taskId,proId});navigate({tab:"mine",task:taskId,dialog:null,pro:null});}} />}
                     {tab==='chats' && me.user && <NotificationFeed user={me.user} lang={lang} onOpenTask={task=>navigate({tab:'mine',task,dialog:null,pro:null})}/>}
                     {tab === "chats" && !me.user && <button className="primary-button" onClick={()=>requireAuth("login")}>{t.login}</button>}
                     {tab === "mine" && me.user && <><NotificationSettings lang={lang} user={me.user}/><button className="outline-button" onClick={()=>requireAuth("pro")}>{me.user.role === "pro" ? mobileWords.profile : t.become}</button></>}
-                    {tab !== "chats" && <TaskBoard photoDrafts={photoDrafts.current} serviceRadiusKm={userProfile?.serviceRadiusKm||30} chatDrafts={chatDrafts.current} initialChatProId={inboxChat?.taskId===route.task?inboxChat.proId:null}
+                    {tab !== "chats" && <TaskBoard photoDrafts={photoDrafts} serviceRadiusKm={userProfile?.serviceRadiusKm||30} chatDrafts={chatDrafts} initialChatProId={inboxChat?.taskId===route.task?inboxChat.proId:null}
                         t={t}
                         lang={lang}
                         user={me.user}
@@ -1478,7 +1504,7 @@ export default function Marketplace() {
                         }}
                         refreshKey={taskRefresh}
                         onRepeat={repeatOrder}
-                        drafts={taskDrafts.current}
+                        drafts={taskDrafts}
                         selectedTaskId={route.task}
                         onSelectTask={(task) =>
                             task
@@ -1498,24 +1524,24 @@ export default function Marketplace() {
                 )}
             </main>
             <footer>
-                <a href="/" className="footer-brand">
+                <DocumentLink href="/" className="footer-brand">
                     {t.brand}
                     <span>.</span>
-                </a>
+                </DocumentLink>
                 <p>{t.footer}</p>
-                <a href="/legal/privacy">{lang==='ru'?'Политика данных':lang==='de'?'Datenschutz':'Privacy'}</a>
-                <a href="/account/privacy">{lang==='ru'?'Мои данные':lang==='de'?'Meine Daten':'My data'}</a>
-                <a href="/subscription">{lang==='ru'?'Письма для мастеров':lang==='de'?'E-Mails für Profis':'Emails for professionals'}</a>
-                <a href="/masters">{lang==='ru'?'Каталог мастеров':lang==='de'?'Fachkräfte':'Professional directory'}</a>
-                <a href="/services/plumbing">{t.plumbing}</a>
-                <a href="/services/electrical">{t.electrical}</a>
-                <a href="/services/handyman">{t.handyman}</a>
+                <DocumentLink href="/legal/privacy">{lang==='ru'?'Политика данных':lang==='de'?'Datenschutz':'Privacy'}</DocumentLink>
+                <DocumentLink href="/account/privacy">{lang==='ru'?'Мои данные':lang==='de'?'Meine Daten':'My data'}</DocumentLink>
+                <DocumentLink href="/subscription">{lang==='ru'?'Письма для мастеров':lang==='de'?'E-Mails für Profis':'Emails for professionals'}</DocumentLink>
+                <DocumentLink href="/masters">{lang==='ru'?'Каталог мастеров':lang==='de'?'Fachkräfte':'Professional directory'}</DocumentLink>
+                <DocumentLink href="/services/plumbing">{t.plumbing}</DocumentLink>
+                <DocumentLink href="/services/electrical">{t.electrical}</DocumentLink>
+                <DocumentLink href="/services/handyman">{t.handyman}</DocumentLink>
                 <button onClick={() => setModal("pricing")}>
                     {t.paidTitle}
                     <Icon name="arrow" size={14} />
                 </button>
                 <span>© 2026 BLIZKO</span>
-                {me.isAdmin && <a href="/admin">{t.admin}</a>}
+                {me.isAdmin && <DocumentLink href="/admin">{t.admin}</DocumentLink>}
                 {me.user && (
                     <button
                         onClick={async () => {
@@ -1523,8 +1549,7 @@ export default function Marketplace() {
                                 await logoutCurrentDevice();
                                 await refreshMe();
                                 if (chatgptAvailable)
-                                    window.location.href =
-                                        "/signout-with-chatgpt?return_to=/";
+                                    window.location.assign(new URL("/signout-with-chatgpt?return_to=/", window.location.origin).href);
                             } catch (error) {
                                 notify(errorText((error as Error).message, t));
                             }
@@ -1853,6 +1878,7 @@ export default function Marketplace() {
                                     </p>
                                 )}
                                 </fieldset>
+                                <ProcessingConsent key={`${me.user.id}:task:${lang}`} lang={lang}/>
                                 <button
                                     className="primary-button full"
                                     disabled={busy}
@@ -2001,6 +2027,7 @@ export default function Marketplace() {
                                 {formError && (
                                     <p className="error-banner">{formError}</p>
                                 )}
+                                <ProcessingConsent key={`${me.user.id}:profile:${lang}`} lang={lang}/>
                                 <button
                                     className="primary-button full"
                                     disabled={busy}
@@ -2240,6 +2267,7 @@ export default function Marketplace() {
                                         </li>
                                     )}
                                 </ul>
+                                <Portfolio key={selectedProfile.id} proId={selectedProfile.id} lang={lang}/>
                                 {worksCursor&&<button type="button" className="outline-button" disabled={detailMoreBusy} onClick={()=>void moreProfileDetail('works')}>{growth.more}</button>}
                                 <div className="section-inline">
                                     <h3>{t.review}</h3>
@@ -2436,7 +2464,7 @@ function Avatar({ profile }: { profile: Profile; }) {
             </span>
         );
     return profile.avatarUrl ? (
-        <img
+        <Image unoptimized
             className="avatar"
             src={profile.avatarUrl}
             alt=""
@@ -2456,7 +2484,6 @@ function Avatar({ profile }: { profile: Profile; }) {
 
 function AreaSelect({
     value,
-    lang,
     onSelect,
 }: {
     value: string;

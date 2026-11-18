@@ -12,11 +12,11 @@ interface FileRow { id:string;name:string;mime:string;size:number;taskId:string;
 async function thread(db:D1Database,taskId:string,proId:string,actor:User) {
     const task = await db.prepare('SELECT id,customer_id AS customerId,pro_id AS proId,invited_pro_id AS invitedProId,visit_id AS visitId,accepted_quote_id AS acceptedQuoteId,reservation_expires_at AS reservationExpiresAt,title,status FROM tasks WHERE id=? AND hidden=0').bind(taskId).first<Task>();
     if (!task || (task.invitedProId && task.invitedProId!==proId) || (actor.id!==task.customerId && actor.id!==proId)) throw new ApiError('NOT_FOUND',404);
-    const bid = await db.prepare('SELECT id FROM bids WHERE task_id=? AND pro_id=?').bind(taskId,proId).first();
+    const bid = await db.prepare('SELECT id,withdrawn_at AS withdrawnAt FROM bids WHERE task_id=? AND pro_id=?').bind(taskId,proId).first<{id:string;withdrawnAt:string|null}>();
     if (!bid && task.proId!==proId) throw new ApiError('NOT_FOUND',404);
     const peer = await db.prepare('SELECT id,name,avatar_url AS avatarUrl FROM users WHERE id=?').bind(actor.id===proId?task.customerId:proId).first();
     if(task.status==='open' && task.reservationExpiresAt && task.reservationExpiresAt<=new Date().toISOString())task.status='cancelled';
-    const active = (task.status==='open' || task.proId===proId) && task.status!=='cancelled';
+    const active = !bid?.withdrawnAt && (task.status==='open' || task.proId===proId) && task.status!=='cancelled';
     return {task,peer,canWrite:active,canQuote:active && actor.id===proId && ['open','assigned'].includes(task.status),canAccept:active && actor.id===task.customerId && ['open','assigned'].includes(task.status)};
 }
 function fileResult(file:{id:string;name:string;mime:string;size:number}) { return {...file,url:`/api/attachments/${file.id}`}; }
@@ -25,7 +25,7 @@ async function messages(db:D1Database,taskId:string,proId:string,before?:{create
     const hasMore=rows.length>100; const selected=rows.slice(0,100).reverse();
     if(selected.length) {
         const files=(await db.prepare(`SELECT ${attachmentColumns},message_id AS messageId FROM attachments WHERE message_id IN (${selected.map(()=>'?').join(',')})`).bind(...selected.map(m=>m.id)).all<{id:string;name:string;mime:string;size:number;messageId:string}>()).results;
-        for(const m of selected) m.attachments=files.filter(f=>f.messageId===m.id).map(({messageId:_,...f})=>fileResult(f));
+        for(const m of selected) m.attachments=files.filter(f=>f.messageId===m.id).map(f=>fileResult({id:f.id,name:f.name,mime:f.mime,size:f.size}));
     }
     return {messages:selected,hasMore};
 }
@@ -132,7 +132,7 @@ export async function handleChats(request:Request,env:Cloudflare.Env,user:User|n
         const body=textField(input.body??'',4000,0);const ids=input.attachmentIds??[];
         if(!Array.isArray(ids)||ids.length>4||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||id.length>100)||(!body&&!ids.length))throw new ApiError('INVALID_INPUT');
         const id=crypto.randomUUID();const owned=ids.length?`AND (SELECT COUNT(*) FROM attachments WHERE id IN (${ids.map(()=>'?').join(',')}) AND task_id=? AND pro_id=? AND uploader_id=? AND message_id IS NULL AND created_at>=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day'))=?`:'';
-        const inserted=db.prepare(`INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,client_id) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM messages WHERE sender_id=? AND created_at>?)<60 AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND hidden=0 AND status<>'cancelled' AND (status='open' OR pro_id=?) AND (status<>'open' OR reservation_expires_at IS NULL OR reservation_expires_at>?)) ${owned} ON CONFLICT(sender_id,client_id) DO NOTHING`).bind(id,taskId,proId,user.id,body,now,clientId,user.id,new Date(Date.now()-60_000).toISOString(),taskId,proId,now,...(ids.length?[...ids,taskId,proId,user.id,ids.length]:[]));
+        const inserted=db.prepare(`INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,client_id) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM messages WHERE sender_id=? AND created_at>?)<60 AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND hidden=0 AND status<>'cancelled' AND (status='open' OR pro_id=?) AND (status<>'open' OR reservation_expires_at IS NULL OR reservation_expires_at>?) AND NOT EXISTS(SELECT 1 FROM bids b WHERE b.task_id=tasks.id AND b.pro_id=? AND b.withdrawn_at IS NOT NULL)) ${owned} ON CONFLICT(sender_id,client_id) DO NOTHING`).bind(id,taskId,proId,user.id,body,now,clientId,user.id,new Date(Date.now()-60_000).toISOString(),taskId,proId,now,proId,...(ids.length?[...ids,taskId,proId,user.id,ids.length]:[]));
         const statements=[inserted];if(ids.length)statements.push(db.prepare(`UPDATE attachments SET message_id=? WHERE id IN (${ids.map(()=>'?').join(',')}) AND uploader_id=? AND message_id IS NULL AND EXISTS(SELECT 1 FROM messages WHERE id=?)`).bind(id,...ids,user.id,id));
         statements.push(notificationStatement(db,user.id===proId?info.task.customerId:proId,taskId,'message',id,{sql:'EXISTS(SELECT 1 FROM messages WHERE id=?)',bindings:[id]}));
         const results=await db.batch(statements);if(!results[0].meta.changes){const retry=await db.prepare('SELECT id FROM messages WHERE sender_id=? AND client_id=? AND task_id=? AND thread_pro_id=?').bind(user.id,clientId,taskId,proId).first<{id:string}>();if(!retry)throw new ApiError('MESSAGE_NOT_SENT',409);const message=await sentMessage(db,taskId,proId,retry.id);verifyMessageRetry(message,input);return json({message});}
@@ -150,7 +150,7 @@ export async function handleChats(request:Request,env:Cloudflare.Env,user:User|n
         const writes=[db.prepare(`INSERT INTO quote_acceptances(id,customer_id,client_id,task_id,quote_id,expected_quote_id,created_at)
             SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks t JOIN chat_quotes q ON q.task_id=t.id JOIN bids b ON b.task_id=t.id AND b.pro_id=q.pro_id JOIN profiles p ON p.id=q.pro_id
             WHERE t.id=? AND t.customer_id=? AND t.hidden=0 AND t.accepted_quote_id IS ? AND (t.status='open' OR (t.status='assigned' AND t.pro_id=?))
-            AND (t.status<>'open' OR t.reservation_expires_at IS NULL OR t.reservation_expires_at>?) AND q.id=? AND q.pro_id=? AND p.hidden=0 AND q.appointment_at>? AND NOT EXISTS(SELECT 1 FROM task_photos photo WHERE photo.task_id=t.id AND photo.deletion_state='pending'))
+            AND (t.status<>'open' OR t.reservation_expires_at IS NULL OR t.reservation_expires_at>?) AND q.id=? AND q.pro_id=? AND b.withdrawn_at IS NULL AND p.hidden=0 AND q.appointment_at>? AND NOT EXISTS(SELECT 1 FROM task_photos photo WHERE photo.task_id=t.id AND photo.deletion_state='pending'))
             ON CONFLICT(customer_id,client_id) DO NOTHING`).bind(acceptanceId,user.id,clientId,taskId,quoteId,expected,now,taskId,user.id,expected,proId,now,quoteId,proId,now),
             db.prepare("UPDATE tasks SET pro_id=?,status='assigned',accepted_quote_id=? WHERE id=? AND EXISTS(SELECT 1 FROM quote_acceptances WHERE id=?)").bind(proId,quoteId,taskId,acceptanceId),
             db.prepare("INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,kind,quote_id) SELECT ?,?,?,?,'quote_accepted',?,'quote_accepted',? WHERE EXISTS(SELECT 1 FROM quote_acceptances WHERE id=?)").bind(eventId,taskId,proId,user.id,now,quoteId,acceptanceId),
@@ -175,8 +175,8 @@ export async function handleChats(request:Request,env:Cloudflare.Env,user:User|n
         if(info.task.visitId){const visit=await db.prepare('SELECT individual_price AS solo,starts_at AS start,ends_at AS end FROM neighborhood_visits WHERE id=? AND pro_id=?').bind(info.task.visitId,proId).first<{solo:number;start:string;end:string}>();if(!visit||appointment<visit.start||appointment>visit.end||amounts[2]>visit.solo)throw new ApiError('INVALID_QUOTE');soloTravelFee=visit.solo;}
         const id=crypto.randomUUID(),eventId=crypto.randomUUID();
         const writes=[db.prepare(`INSERT INTO chat_quotes(id,task_id,pro_id,labor,materials,travel,solo_travel_fee,scope,appointment_at,created_at,client_id,request_hash)
-            SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND hidden=0 AND (status='open' OR (status='assigned' AND pro_id=?)) AND (status<>'open' OR reservation_expires_at IS NULL OR reservation_expires_at>?)) AND (SELECT COUNT(*) FROM chat_quotes WHERE task_id=? AND pro_id=?)<100
-            ON CONFLICT(pro_id,client_id) DO NOTHING`).bind(id,taskId,proId,...amounts,soloTravelFee,scope,appointment,now,clientId,requestHash,taskId,proId,now,taskId,proId),
+            SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND hidden=0 AND (status='open' OR (status='assigned' AND pro_id=?)) AND (status<>'open' OR reservation_expires_at IS NULL OR reservation_expires_at>?) AND NOT EXISTS(SELECT 1 FROM bids b WHERE b.task_id=tasks.id AND b.pro_id=? AND b.withdrawn_at IS NOT NULL)) AND (SELECT COUNT(*) FROM chat_quotes WHERE task_id=? AND pro_id=?)<100
+            ON CONFLICT(pro_id,client_id) DO NOTHING`).bind(id,taskId,proId,...amounts,soloTravelFee,scope,appointment,now,clientId,requestHash,taskId,proId,now,proId,taskId,proId),
             db.prepare("INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,kind,quote_id) SELECT ?,?,?,?,'quote',?,'quote',? WHERE EXISTS(SELECT 1 FROM chat_quotes WHERE id=?)").bind(eventId,taskId,proId,user.id,now,id,id),
             notificationStatement(db,info.task.customerId,taskId,'quote',eventId,{sql:'EXISTS(SELECT 1 FROM messages WHERE id=?)',bindings:[eventId]})];
         const [result]=await db.batch(writes);

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../lib/client/api';
 import type { Lang } from '../../lib/client/i18n';
@@ -21,5 +22,5 @@ export default function SubscriptionAction({kind}:{kind:'confirm'|'unsubscribe'}
         const controller=new AbortController();void api<EmailSubscriptionConfig>(`/email/subscriptions/config?lang=${language.current}`,{signal:controller.signal}).then(value=>{if(!controller.signal.aborted)setConfig(value);}).catch(()=>{if(!controller.signal.aborted)setError(emailError('',language.current));});return()=>controller.abort();
     },[confirming]);
     async function act(){if(!ready||busy)return;setBusy(true);setError('');try{await api(`/email/${kind}`,{method:'POST',body:JSON.stringify({token:token.current})});setDone(true);token.current='';}catch(e){setError(emailError(e instanceof ApiError?e.code:'',lang));}finally{setBusy(false);}}
-    return <section lang={lang} style={{padding:'28px 0'}}><h1>{confirming?w.confirm:w.unsubscribe}</h1>{done?<p role="status">{confirming?w.confirmed:w.unsubscribed}</p>:<><p>{confirming?w.confirmHint:w.unsubscribeHint}</p>{confirming&&config&&<div><p>{config.consentText.processing} <a href="/legal/privacy">{w.privacy}</a></p><p>{config.consentText.advertising} <a href="/legal/advertising">{w.advertising}</a></p></div>}<button className="primary-button" disabled={!ready||busy||(confirming&&!config)} onClick={()=>void act()}>{busy?w.saving:confirming?w.confirmButton:w.unsubscribeButton}</button></>}{error&&<p role="alert" className="error-banner">{error}</p>}<p className="muted">{w.refreshHint}</p><a href="/subscription">{w.newSubscription}</a></section>;
+    return <section lang={lang} style={{padding:'28px 0'}}><h1>{confirming?w.confirm:w.unsubscribe}</h1>{done?<p role="status">{confirming?w.confirmed:w.unsubscribed}</p>:<><p>{confirming?w.confirmHint:w.unsubscribeHint}</p>{confirming&&config&&<div><p>{config.consentText.processing} <Link prefetch={false} href="/legal/privacy">{w.privacy}</Link></p><p>{config.consentText.advertising} <Link prefetch={false} href="/legal/advertising">{w.advertising}</Link></p></div>}<button className="primary-button" disabled={!ready||busy||(confirming&&!config)} onClick={()=>void act()}>{busy?w.saving:confirming?w.confirmButton:w.unsubscribeButton}</button></>}{error&&<p role="alert" className="error-banner">{error}</p>}<p className="muted">{w.refreshHint}</p><Link prefetch={false} href="/subscription">{w.newSubscription}</Link></section>;
 }

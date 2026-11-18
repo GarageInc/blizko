@@ -1,6 +1,7 @@
 declare namespace Cloudflare {
     interface Env {
         RUNTIME_KIND?: string;
+        MOBILE_REDIRECT_URIS?: string;
         DATA_REGION?: string; LEGAL_READY?: string;
         LEGAL_OPERATOR_NAME?: string; LEGAL_OPERATOR_ADDRESS?: string; LEGAL_CONTACT_EMAIL?: string; LEGAL_OPERATOR_TAX_ID?: string; LEGAL_POLICY_VERSION?: string;
         EMAIL_SUBSCRIPTIONS_ENABLED?: string; EMAIL_OUTBOX_KEY?: string;

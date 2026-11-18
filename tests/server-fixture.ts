@@ -21,11 +21,15 @@ export function fixture() {
     const db = { prepare: prepared, async batch(statements: ReturnType<typeof prepared>[]) { const next=batchQueue.then(async()=>{sqlite.exec("BEGIN");try{const result=[];for(const s of statements)result.push(await s.run());sqlite.exec("COMMIT");return result;}catch(error){sqlite.exec("ROLLBACK");throw error;}});batchQueue=next.catch(()=>{});return next; } } as unknown as D1Database;
     const env: Cloudflare.Env = { DB: db, DATA_REGION:'RU', LEGAL_READY:'true', LEGAL_OPERATOR_NAME:'Test operator', LEGAL_OPERATOR_ADDRESS:'Test address', LEGAL_CONTACT_EMAIL:'privacy@example.test', LEGAL_POLICY_VERSION:'test-v1', APP_ORIGIN:'https://example.test' };
     async function request(path: string, method = "GET", body?: unknown, cookie?: string, development = false, extraHeaders: Record<string, string> = {}) {
+        if(body&&typeof body==='object'&&((method==='POST'&&path==='tasks')||(method==='PATCH'&&path==='profile')))body={processingConsent:true,processingVersion:env.LEGAL_POLICY_VERSION,...body};
         if(method==="POST" && body && typeof body==="object" && (path==="tasks"||path==="visits"||/^tasks\/[^/]+\/messages$/.test(path)||/\/quotes(?:\/[^/]+\/accept)?$/.test(path))){
             body={...body,clientId:(body as Record<string,unknown>).clientId??crypto.randomUUID()};
             if(path.endsWith("/accept") && !Object.hasOwn(body as object,"expectedQuoteId")){
                 const taskId=path.split("/")[1];body={...body as object,expectedQuoteId:sqlite.prepare("SELECT accepted_quote_id AS id FROM tasks WHERE id=?").get(taskId)?.id??null};
             }
+        }
+        if(method==='POST'&&body&&typeof body==='object'&&/^tasks\/[^/]+\/(bids|select)$/.test(path)){
+            const input=body as Record<string,unknown>;body={...input,...(path.endsWith('/bids')?{expectedTaskRevision:input.expectedTaskRevision??sqlite.prepare('SELECT revision FROM tasks WHERE id=?').get(path.split('/')[1])?.revision}:{expectedBidRevision:input.expectedBidRevision??sqlite.prepare('SELECT revision FROM bids WHERE id=?').get(String(input.bidId))?.revision})};
         }
         return handleApi(new Request(`http://localhost/api/${path}`, { method, headers: { "Content-Type": "application/json", Origin: "http://localhost", ...(cookie ? { Cookie: cookie } : {}), ...extraHeaders }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, development);
     }

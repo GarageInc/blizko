@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/client/api";
 import {
@@ -149,6 +150,7 @@ export default function AdminConsole() {
         }
     }, [t, accessLost]);
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Read browser language and consume OAuth error only after hydration; server output stays deterministic.
         setLang(detectLanguage());
         const url = new URL(location.href);
         const code = url.searchParams.get("authError");
@@ -159,8 +161,10 @@ export default function AdminConsole() {
         }
     }, []);
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Start the external session request on mount; load resets privileged data before awaiting the response.
         void load();
-        return () => requests.current.invalidate();
+        const gate = requests.current;
+        return () => gate.invalidate();
     }, [load]);
     async function resolve() {
         if (!action) return;
@@ -181,10 +185,10 @@ export default function AdminConsole() {
     }
     return (
         <main className="admin-shell">
-            <a className="text-button" href="/">
+            <Link prefetch={false} className="text-button" href="/">
                 <Icon name="arrow" style={{ transform: "rotate(180deg)" }} />
                 {w.home}
-            </a>
+            </Link>
             <div className="section-title">
                 <div>
                     <p className="eyebrow">BLIZKO OPERATIONS</p>
@@ -206,6 +210,7 @@ export default function AdminConsole() {
             ) : !allowed ? (
                 <div className="admin-login-card">
                     <p>{w.restricted}</p>
+                    {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- OAuth must perform a full top-level navigation without prefetch. */}
                     {googleAvailable ? <a className="primary-button" href="/auth/google/start?returnTo=%2Fadmin" target="_top">{w.google}<Icon name="arrow" size={18} /></a> : <>
                         <p>{w.setup}</p><a className="text-button" href="https://github.com/GarageInc/blizko#настройка-google-oauth-и-доступ-в-админку" target="_blank" rel="noopener noreferrer">{w.guide}<Icon name="arrow" size={16} /></a>
                     </>}

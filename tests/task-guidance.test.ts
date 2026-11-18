@@ -10,7 +10,7 @@ const owner: User = {
     avatarUrl: null,
 };
 const pro: User = { id: "pro", role: "pro", name: "Pro", avatarUrl: null };
-const task: Task = {
+const task: Task = {revision:0,
     id: "task",
     customerId: "customer",
     proId: "pro",

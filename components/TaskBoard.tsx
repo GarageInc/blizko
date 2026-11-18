@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useLayoutEffect, useCallback, useEffect, useState, useRef } from "react";
 import type { Bid, Category, Message, Review, Task, User } from "../lib/server/contracts";
 import { api } from "../lib/client/api";
 import { errorText, type Text, type Lang } from "../lib/client/i18n";
@@ -11,6 +11,7 @@ import { taskGuidance } from "../lib/client/task-guidance";
 import { createRequestGate } from "../lib/client/request-gate";
 import Modal from "./Modal";
 import ChatPanel from "./ChatPanel";
+import IntentEditor from "./IntentEditor";
 import TaskPhotos, {type PhotoDraftStore} from "./TaskPhotos";
 import type { ChatDraft } from "../lib/client/chat-text";
 import {
@@ -74,12 +75,14 @@ export default function TaskBoard({
     onShare: (id: string) => void;
     drafts: TaskDrafts;
 }) {
+    const [intentDirty,setIntentDirty]=useState(false);
     const [,setChatDraftRevision]=useState(0);
     const onChatDraftChange=useCallback(()=>setChatDraftRevision(value=>value+1),[]);
     const [replacementReason,setReplacementReason]=useState("");
     const replacementRequest=useRef<{clientId:string;reason:string}|null>(null);
     const chatAnchor=useRef<HTMLDivElement>(null);
     const [chatProId,setChatProId]=useState<string|null>(null);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Synchronize the externally selected private conversation.
     useEffect(()=>setChatProId(initialChatProId||null),[selectedTaskId,initialChatProId]);
     const u = uxWords[lang];
     const d = discoveryWords[lang];
@@ -93,31 +96,32 @@ export default function TaskBoard({
     const [failure, setFailure] = useState("");
     const viewer = user?.id || "guest";
     const viewerRef = useRef(viewer);
-    viewerRef.current = viewer;
+    useLayoutEffect(() => { viewerRef.current = viewer; }, [viewer]);
     const [detailCache, setDetailCache] = useState<{
         viewer: string;
         value: Detail;
     } | null>(null);
     const detail = detailCache?.viewer === viewer ? detailCache.value : null;
+    const detailTaskId = detail?.task.id;
     useEffect(()=>{
-        if(!chatProId || !detail)return;
+        if(!chatProId || !detailTaskId)return;
         const frame=requestAnimationFrame(()=>chatAnchor.current?.scrollIntoView({block:'start'}));
         return ()=>cancelAnimationFrame(frame);
-    },[chatProId,detail?.task.id]);
-    const setDetail = (value: Detail | null) =>
-        setDetailCache(value ? { viewer, value } : null);
+    },[chatProId,detailTaskId]);
+    const setDetail = useCallback((value: Detail | null) =>
+        setDetailCache(value ? { viewer, value } : null), [viewer]);
     const [loadedFeedKey, setLoadedFeedKey] = useState("");
     const selectedId = selectedTaskId;
     const setSelectedId = onSelectTask;
     const [busy, setBusy] = useState(false);
     const [cancelPending, setCancelPending] = useState(false);
     const selectedRef = useRef(selectedId);
-    selectedRef.current = selectedId;
+    useLayoutEffect(() => { selectedRef.current = selectedId; }, [selectedId]);
     const detailGate = useRef(createRequestGate());
     const feedGate = useRef(createRequestGate());
     const feedKey = `${mine}:${user?.id ?? ""}:${taskCategory}:${nearby}:${mine?statusFilter:'open'}`;
     const feedRef = useRef(feedKey);
-    feedRef.current = feedKey;
+    useLayoutEffect(() => { feedRef.current = feedKey; }, [feedKey]);
     const [, refreshDraft] = useState(0);
     const draft = readTaskDraft(drafts, user?.id || null, selectedId);
     const { price, bidMessage, message, comment, rating } = draft;
@@ -130,7 +134,6 @@ export default function TaskBoard({
     }
     const setPrice = (value: string) => setField("price", value),
         setBidMessage = (value: string) => setField("bidMessage", value),
-        setMessage = (value: string) => setField("message", value),
         setComment = (value: string) => setField("comment", value),
         setRating = (value: number) => setField("rating", value);
     const [share, setShare] = useState(false);
@@ -163,6 +166,7 @@ export default function TaskBoard({
         }
     }, [mine, user, t, taskCategory, nearby,statusFilter]);
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset feed state before issuing a remote request; stale responses are gated.
         void load();
     }, [load, refreshKey]);
     async function loadMore(){
@@ -196,10 +200,11 @@ export default function TaskBoard({
                 }
             }
         },
-        [t, viewer],
+        [t, viewer, setDetail],
     );
     useEffect(() => {
         detailGate.current.invalidate();
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear prior selected-task state before the new remote request.
         setCancelPending(false);
         if (selectedId) {
             setDetail(null);
@@ -208,7 +213,7 @@ export default function TaskBoard({
             setGeoConsent(false);
             void loadDetail(selectedId);
         }
-    }, [selectedId, loadDetail]);
+    }, [selectedId, loadDetail, setDetail]);
     useEffect(() => {
         const timer = setInterval(() => {
             if (
@@ -237,7 +242,7 @@ export default function TaskBoard({
             }
         }, 30000);
         return () => clearInterval(timer);
-    }, [selectedId, mine, user?.id, taskCategory, nearby, loadDetail, busy]);
+    }, [selectedId, mine, user?.id, taskCategory, nearby, loadDetail, busy, statusFilter]);
     const visibleTasks = (loadedFeedKey === feedKey ? tasks : []).filter(
         (task) =>
             !mine ||
@@ -265,7 +270,7 @@ export default function TaskBoard({
         try {
             await api(`/tasks/${encodeURIComponent(taskId)}/${path}`, {
                 method,
-                body: JSON.stringify(data),
+                body: JSON.stringify({...data as object,...(path==="bids"?{expectedTaskRevision:detail.task.revision}:{}),...(path==="select"?{expectedBidRevision:detail.bids.find(b=>b.id===(data as {bidId:string}).bidId)?.revision}:{})}),
             });
             if (selectedRef.current === taskId) await loadDetail(taskId);
             await load();
@@ -283,10 +288,11 @@ export default function TaskBoard({
     function statusLabel(s: Task["status"]) {
         return s === "completed" ? t.completedStatus : t[s];
     }
+    const notificationTaskId=detail?.task.id, notificationUserId=user?.id;
     useEffect(()=>{
-        if(!user||!detail?.task)return;
-        void api('/notifications/read',{method:'POST',body:JSON.stringify({taskId:detail.task.id})}).then(()=>window.dispatchEvent(new Event('blizko:notifications-read'))).catch(()=>{});
-    },[user?.id,detail?.task.id]);
+        if(!notificationUserId||!notificationTaskId)return;
+        void api('/notifications/read',{method:'POST',body:JSON.stringify({taskId:notificationTaskId})}).then(()=>window.dispatchEvent(new Event('blizko:notifications-read'))).catch(()=>{});
+    },[notificationUserId,notificationTaskId]);
     const task = detail?.task;
     const owner = task?.customerId === user?.id;
     const assigned = task?.proId === user?.id;
@@ -497,7 +503,7 @@ export default function TaskBoard({
                         setSelectedId(null);
                     }}
                     backLabel={u.back}
-                    hasUnsavedChanges={Boolean(
+                    hasUnsavedChanges={Boolean(intentDirty ||
                         Boolean(user&&selectedId&&photoDrafts.entries.get(`${user.id}:${selectedId}`)?.length) ||
                         [...chatDrafts.entries()].some(([key,draft])=>key.includes(JSON.stringify(selectedId)) && Boolean(draft.quote || draft.pendingQuote || draft.body || draft.uploads.length || draft.pendingSend)) ||
                         message.trim() ||
@@ -583,6 +589,7 @@ export default function TaskBoard({
                                     </p>
                                 )}
                                 {user?.id===detail.task.customerId&&detail.task.proId&&['completed','cancelled'].includes(detail.task.status)&&<div className="notice"><button type="button" className="outline-button" onClick={()=>onRepeat(detail.task)}>{growthWords[lang].again}</button><p>{growthWords[lang].priceNote}</p></div>}
+                                {owner && task.status==="open" && detail.bids.length===0 && <IntentEditor onDirty={setIntentDirty} key={task.id} task={task} lang={lang} onSaved={()=>{void loadDetail(task.id);void load();}}/>}
                                 {user && <TaskPhotos store={photoDrafts} onDraftChange={onChatDraftChange} taskId={task.id} lang={lang} user={user} canUpload={owner && task.status === "open"} />}
                                 {(task as Task & {preferredTime?:string}).preferredTime && <p className="notice">{(task as Task & {preferredTime?:string}).preferredTime}</p>}
                                 {owner && ["open","assigned","completion_requested"].includes(task.status) && (
@@ -768,8 +775,10 @@ export default function TaskBoard({
                                                         </b>
                                                     </div>
                                                     <p>{b.message}</p>
+                                                    {b.withdrawnAt&&<p>{lang==='ru'?'Отклик отозван':lang==='de'?'Angebot zurückgezogen':'Bid withdrawn'}</p>}
+                                                    {user?.id===b.proId&&task.status==='open'&&!b.withdrawnAt&&<IntentEditor onDirty={setIntentDirty} task={task} bid={b} lang={lang} onSaved={()=>{void loadDetail(task.id);onQuota();}}/>}
                                                     {user && <button type="button" className="outline-button" onClick={()=>{setChatProId(b.proId);requestAnimationFrame(()=>chatAnchor.current?.scrollIntoView({block:"start"}));}}>{lang==='ru'?'Обсудить задание':lang==='de'?'Auftrag besprechen':'Discuss task'}</button>}
-                                                    {owner &&
+                                                    {owner && !b.withdrawnAt &&
                                                         task.status ===
                                                             "open" && (
                                                             <button

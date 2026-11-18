@@ -1,10 +1,12 @@
+import {handleMobileAuth,revokeMobileBearer} from "./mobile-auth.ts";
+import {handlePortfolio} from "./portfolio.ts";
 import {pagination,viewport,type PageOrder} from "./pagination.ts";
 import {handleAccountDeletion} from "./account-deletion.ts";
 import {handleFavorites} from "./favorites.ts";
 import {handleEmailSubscriptions} from "./email-subscriptions.ts";
 import {handleLegalApi} from "./legal-api.ts";
 import {handleProfileImports} from "./profile-imports.ts";
-import {legalReadiness} from "./legal.ts";
+import {legalReadiness,processingReceipt,processingGate} from "./legal.ts";
 import {handlePublication} from "./publication.ts";
 import { browserDevice, deviceCookie } from "./device.ts";
 import { handleDrafts } from "./drafts.ts";
@@ -18,7 +20,7 @@ import type { AdminAccount, Bid, Message, Neighborhood, Profile, Review, Task, U
 import { ApiError, approximateLocation, assertSameOrigin, categoryField, cookie, database, hash, isLocalDevelopment, json, numberField, readBody, readCookie, textField } from "./core.ts";
 import { createSession, currentUser, isAdminSession, providers, upsertIdentity } from "./auth.ts";
 
-const taskColumns = "t.id,t.customer_id AS customerId,t.pro_id AS proId,t.invited_pro_id AS invitedProId,t.visit_id AS visitId,t.accepted_quote_id AS acceptedQuoteId,t.reservation_expires_at AS reservationExpiresAt,t.replacement_task_id AS replacementTaskId,t.replaces_task_id AS replacesTaskId,t.preferred_time AS preferredTime,t.title,t.description,t.category,t.lat,t.lng,t.area,t.budget,t.status,t.created_at AS createdAt";
+const taskColumns = "t.revision,t.id,t.customer_id AS customerId,t.pro_id AS proId,t.invited_pro_id AS invitedProId,t.visit_id AS visitId,t.accepted_quote_id AS acceptedQuoteId,t.reservation_expires_at AS reservationExpiresAt,t.replacement_task_id AS replacementTaskId,t.replaces_task_id AS replacesTaskId,t.preferred_time AS preferredTime,t.title,t.description,t.category,t.lat,t.lng,t.area,t.budget,t.status,t.created_at AS createdAt";
 const availabilityPredicate="p.available=1 AND p.availability_updated_at>=strftime('%Y-%m-%dT%H:%M:%fZ','now','-7 days')";
 const profilePublicColumns = `p.id,p.category,p.price_from AS priceFrom,p.lat,p.lng,CASE WHEN ${availabilityPredicate} THEN 1 ELSE 0 END AS available,p.availability_updated_at AS availabilityUpdatedAt,p.service_radius_km AS serviceRadiusKm,
     COALESCE((SELECT AVG(r.rating) FROM reviews r JOIN tasks reviewed ON reviewed.id=r.task_id WHERE r.pro_id=p.id AND r.hidden=0 AND reviewed.hidden=0 AND reviewed.status='completed'),0) AS rating,
@@ -68,19 +70,21 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     const local=isLocalDevelopment(request,development);
     const withdrawalBody=path==='profile/publication'&&method==='PATCH'?await readBody(request.clone() as Request).catch(()=>null):null;
     const withdrawal=withdrawalBody?.published===false&&Object.keys(withdrawalBody).length===1;
-    if(method!=='GET'&&method!=='DELETE'&&!local&&!legalReadiness(env).ready&&!withdrawal&&path!=='auth/logout'&&path!=='email/unsubscribe'&&path!=='account/deletion'&&!path.startsWith('legal/admin/deletions'))throw new ApiError('LEGAL_SETUP_REQUIRED',503);
+    if(method!=='GET'&&method!=='DELETE'&&!local&&!legalReadiness(env).ready&&!withdrawal&&path!=='auth/logout'&&path!=='mobile/auth/logout'&&path!=='mobile/auth/refresh'&&path!=='email/unsubscribe'&&path!=='account/deletion'&&!path.startsWith('legal/admin/deletions'))throw new ApiError('LEGAL_SETUP_REQUIRED',503);
     const db = database(env);
+    const mobileResponse=await handleMobileAuth(request,env,development,providers(env,request,development),path);if(mobileResponse)return mobileResponse;
     if (path === "auth/demo" && method === "POST") {
         if (!isLocalDevelopment(request, development)) throw new ApiError("NOT_FOUND", 404);
         const input = await readBody(request); const role = input.role;
         if (role !== "customer" && role !== "pro") throw new ApiError("INVALID_INPUT");
-        const user = await upsertIdentity(db, "local-demo", role, role === "customer" ? "Demo customer" : "Demo professional", null);
+        const user = await upsertIdentity(db, "local-demo", role, role === "customer" ? "Test customer" : "Test professional", null);
         await db.prepare("UPDATE users SET role=? WHERE id=?").bind(role, user.id).run();
         return json({ user: { ...user, role } }, 200, { "Set-Cookie": await createSession(request, db, user.id) });
     }
     if (path === "auth/logout" && method === "POST") {
         await readBody(request);
         const actor=await currentUser(request,env,development),token=readCookie(request,"blizko_session"),device=await browserDevice(request);
+        await revokeMobileBearer(request,env);
         const writes:D1PreparedStatement[]=[];
         if(token)writes.push(db.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await hash(token)));
         if(actor){
@@ -107,6 +111,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     const importResponse=await handleProfileImports(request,env,user,path);if(importResponse)return importResponse;
     const publicationResponse=await handlePublication(request,env,user,path);if(publicationResponse)return publicationResponse;
     const notificationResponse = await handleNotifications(request,env,user,path); if(notificationResponse) return notificationResponse;
+    const portfolioResponse=await handlePortfolio(request,env,user,path);if(portfolioResponse)return portfolioResponse;
     const photoResponse = await handleTaskPhotos(request,env,user,path); if(photoResponse) return photoResponse;
     const draftResponse=await handleDrafts(request,env,user,path);if(draftResponse)return draftResponse;
     const chatResponse = await handleChats(request, env, user, path); if (chatResponse) return chatResponse;
@@ -195,10 +200,12 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         if (typeof input.available !== "boolean") throw new ApiError("INVALID_INPUT");
         const serviceRadiusKm=input.serviceRadiusKm===undefined?null:numberField(input.serviceRadiusKm,1,100);
         if(serviceRadiusKm!==null&&!Number.isInteger(serviceRadiusKm))throw new ApiError("INVALID_INPUT");
-        await db.batch([
-            db.prepare("UPDATE users SET name=?,role='pro' WHERE id=?").bind(name, actor.id),
-            db.prepare("INSERT INTO profiles(id,category,bio,price_from,lat,lng,area,available,availability_updated_at,service_radius_km) VALUES(?,?,?,?,?,?,?,?,?,COALESCE(?,30)) ON CONFLICT(id) DO UPDATE SET category=excluded.category,bio=excluded.bio,price_from=excluded.price_from,lat=excluded.lat,lng=excluded.lng,area=excluded.area,available=excluded.available,availability_updated_at=excluded.availability_updated_at,service_radius_km=COALESCE(?,profiles.service_radius_km)").bind(actor.id, category, bio, priceFrom, lat, lng, area, input.available ? 1 : 0,new Date().toISOString(),serviceRadiusKm,serviceRadiusKm),
+        const receipt=await processingReceipt(db,env,actor.id,input);
+        const results=await db.batch([receipt.statement,
+            db.prepare(`INSERT INTO profiles(id,category,bio,price_from,lat,lng,area,available,availability_updated_at,service_radius_km) SELECT ?,?,?,?,?,?,?,?,?,COALESCE(?,30) WHERE ${processingGate} ON CONFLICT(id) DO UPDATE SET category=excluded.category,bio=excluded.bio,price_from=excluded.price_from,lat=excluded.lat,lng=excluded.lng,area=excluded.area,available=excluded.available,availability_updated_at=excluded.availability_updated_at,service_radius_km=COALESCE(?,profiles.service_radius_km)`).bind(actor.id, category, bio, priceFrom, lat, lng, area, input.available ? 1 : 0,new Date().toISOString(),serviceRadiusKm,actor.id,receipt.version,receipt.now,serviceRadiusKm),
+            db.prepare("UPDATE users SET name=?,role='pro' WHERE id=? AND changes()>0").bind(name,actor.id),
         ]);
+        if(!results[1].meta.changes)throw new ApiError("CONSENT_REQUIRED");
         return json({ id: actor.id, user: { ...actor, name, role: "pro" } });
     }
     if (path === "tasks" && method === "GET") {
@@ -240,16 +247,17 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         if (invitedProId === actor.id) throw new ApiError("INVALID_INVITATION");
         if (invitedProId && !await db.prepare("SELECT id FROM profiles WHERE id=? AND hidden=0").bind(invitedProId).first()) throw new ApiError("INVITATION_UNAVAILABLE", 409);
         const visitId = input.visitId == null ? null : textField(input.visitId,100);
+        const receipt=await processingReceipt(db,env,actor.id,input);
         const inserted = db.prepare(`INSERT INTO tasks(id,customer_id,invited_pro_id,visit_id,title,description,category,lat,lng,area,budget,status,created_at,client_id,request_hash,preferred_time,reservation_expires_at)
             SELECT ?,?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,CASE WHEN ? IS NOT NULL THEN min(?,(SELECT starts_at FROM neighborhood_visits WHERE id=?)) ELSE NULL END WHERE (SELECT COUNT(*) FROM tasks WHERE customer_id=? AND created_at>=?)<20
             AND (? IS NULL OR EXISTS(SELECT 1 FROM profiles WHERE id=? AND hidden=0 AND id<>?))
             AND (? IS NULL OR EXISTS(SELECT 1 FROM neighborhood_visits v JOIN profiles p ON p.id=v.pro_id WHERE v.id=? AND v.status='open' AND v.starts_at>? AND v.pro_id=? AND v.category=? AND p.hidden=0
                 AND 6371*acos(min(1,max(-1,sin(radians(v.lat))*sin(radians(?))+cos(radians(v.lat))*cos(radians(?))*cos(radians(v.lng-?)))))<=30
                 AND (SELECT COUNT(*) FROM tasks x WHERE x.visit_id=v.id AND x.status<>'cancelled' AND (x.status<>'open' OR (x.hidden=0 AND COALESCE(x.reservation_expires_at,v.starts_at)>?)))<v.capacity
-                AND NOT EXISTS(SELECT 1 FROM tasks x WHERE x.visit_id=v.id AND x.customer_id=? AND x.status<>'cancelled' AND (x.status<>'open' OR (x.hidden=0 AND COALESCE(x.reservation_expires_at,v.starts_at)>?))))) ON CONFLICT(customer_id,client_id) DO NOTHING`)
-            .bind(id,actor.id,invitedProId,visitId,title,description,category,lat,lng,area,budget,now,clientId,requestHash,preferredTime,visitId,new Date(Date.now()+86400_000).toISOString(),visitId,actor.id,`${now.slice(0,10)}T00:00:00.000Z`,invitedProId,invitedProId,actor.id,visitId,visitId,now,invitedProId,category,lat,lat,lng,now,actor.id,now);
-        const writes=[inserted];if(invitedProId)writes.push(notificationStatement(db,invitedProId,id,"invitation",id,{sql:"EXISTS(SELECT 1 FROM tasks WHERE id=?)",bindings:[id]}));
-        const [result]=await db.batch(writes);
+                AND NOT EXISTS(SELECT 1 FROM tasks x WHERE x.visit_id=v.id AND x.customer_id=? AND x.status<>'cancelled' AND (x.status<>'open' OR (x.hidden=0 AND COALESCE(x.reservation_expires_at,v.starts_at)>?))))) AND ${processingGate} ON CONFLICT(customer_id,client_id) DO NOTHING`)
+            .bind(id,actor.id,invitedProId,visitId,title,description,category,lat,lng,area,budget,now,clientId,requestHash,preferredTime,visitId,new Date(Date.now()+86400_000).toISOString(),visitId,actor.id,`${now.slice(0,10)}T00:00:00.000Z`,invitedProId,invitedProId,actor.id,visitId,visitId,now,invitedProId,category,lat,lat,lng,now,actor.id,now,actor.id,receipt.version,receipt.now);
+        const writes=[receipt.statement,inserted];if(invitedProId)writes.push(notificationStatement(db,invitedProId,id,"invitation",id,{sql:"EXISTS(SELECT 1 FROM tasks WHERE id=?)",bindings:[id]}));
+        const [,result]=await db.batch(writes);
         if (!result.meta.changes) {
             const concurrent=await db.prepare("SELECT id,request_hash AS requestHash FROM tasks WHERE customer_id=? AND client_id=?").bind(actor.id,clientId).first<{id:string;requestHash:string}>();
             if(concurrent){if(concurrent.requestHash!==requestHash)throw new ApiError("IDEMPOTENCY_CONFLICT",409);return json({task:await loadTask(db,concurrent.id,user)});}
@@ -262,10 +270,26 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     const taskMatch = path.match(/^tasks\/([^/]+)(?:\/([^/]+))?$/);
     if (taskMatch) {
         const id = taskMatch[1]; const action = taskMatch[2]; const task = await loadTask(db, id, user);
+        if(!action&&method==='PATCH'){
+            const actor=requireUser(user);if(task.customerId!==actor.id)throw new ApiError('FORBIDDEN',403);
+            const input=await readBody(request),revision=numberField(input.expectedRevision,0,1e9);if(!Number.isInteger(revision))throw new ApiError('INVALID_INPUT');
+            const title=textField(input.title,140,5),description=textField(input.description,4000,10),budget=price(input.budget),preferred=input.preferredTime==null?null:textField(input.preferredTime,120,0);
+            const edited=await db.prepare("UPDATE tasks SET title=?,description=?,budget=?,preferred_time=?,revision=revision+1 WHERE id=? AND customer_id=? AND status='open' AND hidden=0 AND revision=? AND NOT EXISTS(SELECT 1 FROM bids WHERE task_id=tasks.id) AND EXISTS(SELECT 1 FROM users WHERE id=? AND account_state='active')").bind(title,description,budget,preferred,id,actor.id,revision,actor.id).run();
+            if(!edited.meta.changes)throw new ApiError('EDIT_CONFLICT',409);return json({task:await loadTask(db,id,user)});
+        }
+        if(action==='bid'&&(method==='PATCH'||method==='DELETE')){
+            const actor=requireUser(user),input=await readBody(request);const revision=numberField(input.expectedRevision,0,1e9);if(!Number.isInteger(revision))throw new ApiError('INVALID_INPUT');
+            const bid=await db.prepare('SELECT withdrawn_at AS withdrawnAt FROM bids WHERE task_id=? AND pro_id=?').bind(id,actor.id).first<{withdrawnAt:string|null}>();if(!bid)throw new ApiError('NOT_FOUND',404);
+            if(method==='DELETE'&&bid.withdrawnAt)return json({ok:true});
+            const update=db.prepare(`UPDATE bids SET ${method==='DELETE'?'withdrawn_at=?':'price=?,message=?'},revision=revision+1 WHERE task_id=? AND pro_id=? AND withdrawn_at IS NULL AND revision=? AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND status='open' AND hidden=0 AND pro_id IS NULL) AND EXISTS(SELECT 1 FROM users WHERE id=? AND account_state='active')`).bind(...(method==='DELETE'?[new Date().toISOString()]:[price(input.price),textField(input.message,2000,5)]),id,actor.id,revision,id,actor.id);
+            const eventId=crypto.randomUUID(),kind=method==='DELETE'?'bid_withdrawn':'bid_updated';
+            const [changed]=await db.batch([update,db.prepare("INSERT INTO messages(id,task_id,thread_pro_id,sender_id,body,created_at,kind) SELECT ?,?,?,?,?,?,? WHERE changes()>0").bind(eventId,id,actor.id,actor.id,kind,new Date().toISOString(),kind),notificationStatement(db,task.customerId,id,kind,eventId,{sql:'EXISTS(SELECT 1 FROM messages WHERE id=?)',bindings:[eventId]})]);
+            if(!changed.meta.changes)throw new ApiError('EDIT_CONFLICT',409);return json({ok:true});
+        }
         if (!action && method === "GET") {
             let bids: Bid[] = []; let messages: Message[] = [];
             if (user) {
-                const query = `SELECT b.id,b.pro_id AS proId,u.name AS proName,b.price,b.message,b.created_at AS createdAt FROM bids b JOIN users u ON u.id=b.pro_id WHERE b.task_id=?${task.customerId === user.id ? "" : " AND b.pro_id=?"} ORDER BY b.created_at`;
+                const query = `SELECT b.id,b.revision,b.withdrawn_at AS withdrawnAt,b.pro_id AS proId,u.name AS proName,b.price,b.message,b.created_at AS createdAt FROM bids b JOIN users u ON u.id=b.pro_id WHERE b.task_id=?${task.customerId === user.id ? "" : " AND b.pro_id=?"} ORDER BY b.created_at`;
                 bids = (await db.prepare(query).bind(...(task.customerId === user.id ? [id] : [id, user.id])).all<Bid>()).results;
             }
             if (task.proId && participant(task, user)) messages = (await db.prepare("SELECT * FROM (SELECT m.id,m.sender_id AS senderId,u.name AS senderName,m.body,m.created_at AS createdAt FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.task_id=? AND COALESCE(m.thread_pro_id,?)=? AND COALESCE(m.kind,'text')='text' ORDER BY m.created_at DESC,m.id DESC LIMIT 300) ORDER BY createdAt,id").bind(id,task.proId,task.proId).all<Message>()).results;
@@ -291,19 +315,23 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         if (method !== "POST") throw new ApiError("NOT_FOUND", 404);
         const actor = requireUser(user); const input = await readBody(request); const now = new Date().toISOString();
         if (action === "bids") {
+            const expectedTaskRevision=numberField(input.expectedTaskRevision,0,1e9);if(!Number.isInteger(expectedTaskRevision))throw new ApiError('INVALID_INPUT');
+            if(task.revision!==expectedTaskRevision)throw new ApiError('EDIT_CONFLICT',409);
             if (task.customerId === actor.id) throw new ApiError("OWN_TASK", 403);
             const pro = await db.prepare("SELECT id FROM profiles WHERE id=? AND hidden=0").bind(actor.id).first();
             if (!pro) throw new ApiError("PROFILE_REQUIRED", 403);
             const message = textField(input.message, 2000, 5); const amount = price(input.price); const bidId = crypto.randomUUID();
             // One statement owns the quota decision and write. No read-then-increment race.
             const bidInsert = db.prepare(`INSERT INTO bids(id,task_id,pro_id,price,message,created_at,created_day)
-                SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND status='open' AND hidden=0 AND customer_id<>? AND (invited_pro_id IS NULL OR invited_pro_id=?))
+                SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND revision=? AND status='open' AND hidden=0 AND customer_id<>? AND (invited_pro_id IS NULL OR invited_pro_id=?))
                 AND EXISTS(SELECT 1 FROM profiles WHERE id=? AND hidden=0)
                 AND (SELECT COUNT(*) FROM bids WHERE pro_id=? AND created_day=?) < COALESCE((SELECT daily_bid_limit FROM entitlements WHERE user_id=? AND expires_at>?),10)
-                ON CONFLICT(task_id,pro_id) DO NOTHING`).bind(bidId, id, actor.id, amount, message, now, now.slice(0, 10), id, actor.id, actor.id, actor.id, actor.id, now.slice(0, 10), actor.id, now);
+                ON CONFLICT(task_id,pro_id) DO NOTHING`).bind(bidId, id, actor.id, amount, message, now, now.slice(0, 10), id, expectedTaskRevision,actor.id, actor.id, actor.id, actor.id, now.slice(0, 10), actor.id, now);
             const [result]=await db.batch([bidInsert,notificationStatement(db,task.customerId,id,"bid",bidId,{sql:"EXISTS(SELECT 1 FROM bids WHERE id=?)",bindings:[bidId]})]);
-            const existing = await db.prepare("SELECT id FROM bids WHERE task_id=? AND pro_id=?").bind(id, actor.id).first<{ id: string }>();
+            const existing = await db.prepare("SELECT id,withdrawn_at AS withdrawnAt FROM bids WHERE task_id=? AND pro_id=?").bind(id, actor.id).first<{ id: string;withdrawnAt:string|null }>();
+            if(existing?.withdrawnAt)throw new ApiError("BID_WITHDRAWN",409);
             if (existing) return json({ id: existing.id, ...(await bidUsage(db, actor.id)) }, result.meta.changes ? 201 : 200);
+            if((await loadTask(db,id,user)).revision!==expectedTaskRevision)throw new ApiError("EDIT_CONFLICT",409);
             if ((await loadTask(db, id, user)).status !== "open") throw new ApiError("INVALID_STATE", 409);
             if (!await db.prepare("SELECT id FROM profiles WHERE id=? AND hidden=0").bind(actor.id).first()) throw new ApiError("PROFILE_REQUIRED", 403);
             throw new ApiError("BID_LIMIT_REACHED", 429);
@@ -311,7 +339,8 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         if (action === "select") {
             if (task.customerId !== actor.id) throw new ApiError("FORBIDDEN", 403);
             const bidId = textField(input.bidId, 100);
-            const update = db.prepare("UPDATE tasks SET pro_id=(SELECT pro_id FROM bids WHERE id=? AND task_id=?),status='assigned' WHERE id=? AND customer_id=? AND status='open' AND hidden=0 AND NOT EXISTS(SELECT 1 FROM task_photos photo WHERE photo.task_id=tasks.id AND photo.deletion_state='pending') AND (reservation_expires_at IS NULL OR reservation_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) AND EXISTS(SELECT 1 FROM bids b JOIN profiles p ON p.id=b.pro_id WHERE b.id=? AND b.task_id=? AND p.hidden=0 AND (tasks.invited_pro_id IS NULL OR tasks.invited_pro_id=b.pro_id))").bind(bidId, id, id, actor.id, bidId, id);
+            const expectedBidRevision=numberField(input.expectedBidRevision,0,1e9);if(!Number.isInteger(expectedBidRevision))throw new ApiError("INVALID_INPUT");
+            const update = db.prepare("UPDATE tasks SET pro_id=(SELECT pro_id FROM bids WHERE id=? AND task_id=?),status='assigned' WHERE id=? AND customer_id=? AND status='open' AND hidden=0 AND NOT EXISTS(SELECT 1 FROM task_photos photo WHERE photo.task_id=tasks.id AND photo.deletion_state='pending') AND (reservation_expires_at IS NULL OR reservation_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) AND EXISTS(SELECT 1 FROM bids b JOIN profiles p ON p.id=b.pro_id WHERE b.id=? AND b.task_id=? AND b.revision=? AND b.withdrawn_at IS NULL AND p.hidden=0 AND (tasks.invited_pro_id IS NULL OR tasks.invited_pro_id=b.pro_id))").bind(bidId, id, id, actor.id, bidId, id,expectedBidRevision);
             const [result]=await db.batch([update,...taskEventStatements(db,id,actor.id,"task_assigned",now)]);
             if (!result.meta.changes) throw new ApiError("INVALID_STATE", 409);
             return json({ task: await loadTask(db, id, user) });

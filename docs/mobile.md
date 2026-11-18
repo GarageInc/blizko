@@ -2,7 +2,7 @@
 
 ## Current web MVP
 
-The mobile design developed with Astra uses a map that fills the available phone viewport, a compact search and area selector, horizontally scrollable categories, expandable filters and a rail of professional cards above the map. A separate list view shares the same selection and filters. Five bottom actions lead to discovery, tasks, task creation, own tasks and chats. The professional setup action remains explicitly labelled for customers and guests. Short phones and landscape use a scrollable layout with persistent navigation; desktop retains its existing layout. RU/EN/DE, anonymous guest discovery and visible demo labels remain available.
+The mobile web design developed with Astra uses a map that fills the available phone viewport, a compact search and area selector, horizontally scrollable categories, expandable filters and a rail of professional cards above the map. A separate list view shares the same selection and filters. Five bottom actions lead to discovery, tasks, task creation, own tasks and chats. The professional setup action remains explicitly labelled for customers and guests. Short phones and landscape use a scrollable layout with persistent navigation; desktop retains its existing layout. RU/EN/DE and anonymous guest discovery remain available. Generated profiles appear in a separate examples section without “Demo” badges.
 
 The web manifest, Android/maskable icons and Apple touch icon support home-screen installation. A card in My tasks is available to guests and signed-in users. Supported browsers show their native installation prompt only after the user taps Install. The pending prompt is retained when switching app screens and consumed once. An accepted prompt is not reported as completed installation; the `appinstalled` event or standalone display confirms it. Standalone windows hide the install card. Other browsers receive short localized installation instructions; dismissing a browser prompt leaves the online app usable. This is a PWA, not an App Store/Google Play binary.
 
@@ -14,9 +14,11 @@ The production service worker caches only the offline explanation and its icon. 
 
 Automated tests cover one-use prompt handling, concurrent clicks, late installation outcomes, failure fallback, visible viewport metrics and the existing offline-cache privacy boundary. TypeScript and the production Worker build cover the integrated UI. The browser access host remains unavailable, so fresh mobile screenshots and real-device installation, keyboard/safe-area, accessibility, OAuth, geolocation and service-worker lifecycle checks are not claimed. These must be checked on iOS and Android before calling physical-device QA complete.
 
-## Recommended next client: Expo / React Native for iOS and Android
+## Native client: Expo / React Native for iOS and Android
 
-Keep the same domain model, lifecycle and server-side authorization. Reuse API contracts and locale dictionaries where they fit; implement navigation, forms, maps and accessibility natively. Do not wrap the desktop screen in a WebView or duplicate quotas/review rules on the device.
+Implemented in [`mobile/`](../mobile/README.md), a separate package with its own lockfile and CI job. Native map/list, tasks, profile, favorites/repeat, messages/files/quotes, deletion/export and PKCE browser handoff use the same server API. Typecheck, lint, native authentication/retry tests and iOS/Android Hermes exports pass. These exports are bundles, not signed store packages; actual devices and signing remain pending. Native push/camera, background sync and additional high-volume chat UX are listed in the native README.
+
+The client keeps the same domain model, lifecycle and server-side authorization; navigation, forms and maps use native components. The following remains the release checklist, not a claim of device certification:
 
 A proportionate first native release needs:
 
@@ -33,7 +35,7 @@ No background tracking is needed for this product. A check-in is a single user-t
 
 Push clicks message an existing app window for internal navigation instead of reloading it. An editing guard offers to keep the current screen; if no app receiver acknowledges, a separate window opens and the editing window remains intact. Service-worker registration is retried explicitly and push setup times out after eight seconds. iPhone push requires a Home Screen installation; real-device permission delivery still needs manual verification.
 
-Chat text/quote drafts use private server autosave (see `docs/api.md`). Photo queues persist in app memory across task-card closure, with per-file retry/removal and stable upload IDs. Closing the browser or OS termination can discard unuploaded bytes. HEIC support depends on the browser's native decoder; unsupported devices receive JPEG export instructions. Native iOS/Android store applications remain separate future work.
+Web chat text/quote drafts use private server autosave (see `docs/api.md`). Photo queues persist in app memory across task-card closure, with per-file retry/removal and stable upload IDs. Closing the browser or OS termination can discard unuploaded bytes. HEIC support depends on the browser's native decoder; unsupported devices receive JPEG export instructions. Native client drafts currently remain in memory; store distribution remains pending.
 
 
 ## Verified iOS simulator pass (17 November 2026)

@@ -10,16 +10,15 @@
 
 ## Product follow-ups
 
-- Public portfolio uploads, editing tasks and full address selection. Explicit service radius, preferred time, city search and pre-bid task photos are implemented; exact private addresses stay in participant conversations.
+- Full address selection remains optional future work; exact private addresses stay in participant conversations. Public portfolio uploads with separate photo consent, task editing before any bid, bid editing/irreversible withdrawal, explicit service radius, preferred time, city search and pre-bid task photos are implemented.
 - Verify opt-in Web Push delivery on actual iOS/Android devices. Browser subscription and encrypted delivery/outbox are implemented; OS permissions and background behavior still require device QA.
-- Measure search query latency and candidate counts before adding aggregate caches or a dedicated spatial index. Keyset pagination, viewport filters, bounded marker clustering and supporting indexes are implemented. Rankings remain live, not snapshot-isolated.
+- Repeat the [search benchmark](search-performance.md) on the selected VPS with disk-backed data and concurrent HTTP traffic before adding aggregate caches or a dedicated spatial index. Local production-query measurements cover 1k/10k synthetic profiles with completed work/reviews. Keyset pagination, viewport filters, bounded marker clustering and supporting indexes are implemented. Rankings remain live, not snapshot-isolated.
 - Structured preparation checklists. Favorites and editable repeat-order invitations are implemented; private chat photos/receipts, accepted quotes and lifecycle notification events are implemented.
-- Bid editing and optional withdrawal without quota refunds. Current resubmission is idempotent and returns the existing offer.
 - Measure suitable-response rate, time to agreement, confirmed completion rate, repeat users, and actual travel/acquisition savings. Do not infer savings from registrations alone.
 
 ## Verification limits
 
-Automated tests cover SQL/auth boundaries and localisation. A loopback-only HTTP smoke script checks the real Worker/D1 task lifecycle. Native Chrome checks covered discovery, category/map sync, login and task publication. Responsive CSS and installable PWA assets are implemented. Native Chrome desktop verification covered discovery, language switching, login and task publication. Device emulation was blocked when the computer-use session stopped due to its current-URL restriction; physical mobile-device QA and live external OAuth accounts remain to be tested. An iPhone16e/iOS26 Safari simulator run now covers discovery, denial of location, paging40→80, local test login and saved-list filtering. Further simulator checks were interrupted by CUA window loss; physical devices remain unverified. Native Expo delivery is a subsequent release described in docs/mobile.md.
+Automated tests cover SQL/auth boundaries and localisation. Loopback HTTP scripts exercise Worker/D1 task lifecycles. Responsive CSS and installable PWA assets are implemented. Desktop browser checks covered discovery, language switching, login and task publication. An iPhone16e/iOS26 Safari simulator run covered discovery, denial of location, paging40→80, local test login and saved-list filtering; further checks were interrupted by CUA window loss. Physical devices and live OAuth remain unverified. The native Expo client is implemented in `mobile/`, with independent checks and iOS/Android Hermes exports; store signing, physical devices, native push/camera and the remaining release gates are in [mobile/README.md](../mobile/README.md). A web deployment does not publish the native apps.
 
 ## Before admitting real users on RU infrastructure
 

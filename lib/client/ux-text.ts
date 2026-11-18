@@ -1,6 +1,5 @@
 import type { Category } from "../server/contracts";
 import { matchingServiceCategories } from "../services.ts";
-import type { Lang } from "./i18n";
 const ru = {
     loginUnavailable:
         "Вход временно недоступен. Картой и фильтрами можно пользоваться без регистрации.",

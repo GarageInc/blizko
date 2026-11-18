@@ -6,6 +6,7 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   globalIgnores([
+    "mobile/**", // Separate Expo package with its own checks and dependencies.
     "dist/**",
     ".vinext/**",
     ".wrangler/**",

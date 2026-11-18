@@ -1,6 +1,6 @@
 import type { Profile } from "../server/contracts";
 import { uxWords } from "./ux-text.ts";
-import { dictionaries, type Lang } from "./i18n.ts";
+import { type Lang } from "./i18n.ts";
 // Re-project on every render, including the render immediately after logout.
 export function visibleProfile(
     profile: Profile,

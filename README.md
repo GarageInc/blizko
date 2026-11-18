@@ -13,11 +13,10 @@ React + TypeScript + Vinext (Vite / Next-compatible routes) + Cloudflare D1. О�
 ```sh
 npm ci
 npm run build
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_mute_hercules.sql
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_tidy_rattler.sql
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_slow_alex_wilder.sql
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0003_worthless_maggott.sql
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0004_glamorous_xorn.sql
+# Только для новой пустой локальной базы; применить все миграции по порядку.
+for migration in drizzle/*.sql; do
+  node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file "$migration" || break
+done
 npm run dev -- --port 5187
 ```
 
@@ -32,7 +31,7 @@ npm run dev -- --port 5187
 - Десять новых откликов в сутки UTC с атомарным ограничением, жалобы и защищённый API модерации.
 - Добровольные округлённые геоотметки: мастер добавляет, клиент разрешает публикацию. Оба могут отозвать согласие в задании.
 
-После успешной загрузки пустой выдачи автоматически показываются шесть анонимных сгенерированных примеров мастеров, отзывов и условных работ. Они явно помечены как демонстрация, не смешиваются с реальными результатами и не попадают в D1, рейтинги или счётчик коллег. Кнопка «Только реальные мастера» временно убрана; настоящие результаты автоматически заменяют примеры. Примеры нельзя пригласить или раскрыть входом; создать настоящее задание можно отдельно. Ошибка API не подменяется демоданными. В режиме разработки на loopback-адресе есть явные тестовые сессии «Заказчик / Мастер»; в production этот вход отсутствует. Для двух ролей используйте отдельные профили браузера либо переключайте локальную сессию.
+После успешной загрузки пустой выдачи автоматически показываются шесть анонимных сгенерированных примеров мастеров, отзывов и условных работ. Раздел обозначен как примеры для знакомства, без надписей «Демо» на карточках. Они не смешиваются с реальными результатами и не попадают в D1, рейтинги или счётчик коллег. Кнопка «Только реальные мастера» временно убрана; настоящие результаты автоматически заменяют примеры. Примеры нельзя пригласить или раскрыть входом; создать настоящее задание можно отдельно. Ошибка API не подменяется примерами. В режиме разработки на loopback-адресе есть явные тестовые сессии «Заказчик / Мастер»; в production этот вход отсутствует. Для двух ролей используйте отдельные профили браузера либо переключайте локальную сессию.
 
 ## Вход и публикация
 
@@ -133,3 +132,7 @@ Push включается только кнопкой пользователя. 
 
 
 Поиск поддерживает курсорную пагинацию мастеров, заданий, отзывов и работ, поиск в видимой области карты и избранное. «Заказать снова» готовит новый редактируемый заказ выбранному мастеру без копирования старой сметы или вложений. В `/account/privacy` доступен процесс удаления аккаунта с проверкой активных работ, отзывом сессий и постоянной очередью очистки файлов. Незавершённые загрузки блокируют ложное завершение удаления; зависшие записи требуют проверки оператором. Контракты и границы внешних резервных копий — в [docs/api.md](docs/api.md).
+
+Нативный клиент iOS/Android находится в [mobile/](mobile/README.md), со своим lockfile, проверками и экспортом Hermes. Вход использует отдельный одноразовый PKCE handoff и отзываемые Bearer-сессии; Google-права админа остаются только у web-сессии. Подписание магазинов, реальные OAuth и физические устройства требуют настройки владельцем.
+
+Редактирование задачи до первого отклика и изменение/отзыв отклика проверяются сервером, включая версии показанных пользователю условий. Публичные фотографии портфолио публикуются отдельно от частных вложений с отдельным согласием. Первое сохранение задачи/анкеты требует явного согласия на обработку, повторное — актуальной действующей записи согласия. Методика измерений поиска на 1k/10k анкет: [docs/search-performance.md](docs/search-performance.md).

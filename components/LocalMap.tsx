@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import type { Map as LeafletMap, LayerGroup } from "leaflet";
 import type { Profile } from "../lib/server/contracts";
 import type { Lang, Text } from "../lib/client/i18n";
@@ -37,6 +37,7 @@ export default function LocalMap({
     exampleMode = false,
 }: Props) {
     const examples = exampleWords[lang];
+    const initialCenter = useRef(center);
     const container = useRef<HTMLDivElement>(null);
     const map = useRef<LeafletMap | null>(null);
     const markers = useRef<LayerGroup | null>(null);
@@ -44,9 +45,9 @@ export default function LocalMap({
     const [failed, setFailed] = useState(false);
     const hasProfiles = profiles.length > 0;
     const moveRef = useRef(onMove);
-    moveRef.current = onMove;
+    useLayoutEffect(() => { moveRef.current = onMove; }, [onMove]);
     const selectRef = useRef(onSelect);
-    selectRef.current = onSelect;
+    useLayoutEffect(() => { selectRef.current = onSelect; }, [onSelect]);
     useEffect(() => {
         let stopped = false;
         import("leaflet")
@@ -56,7 +57,7 @@ export default function LocalMap({
                     zoomControl: false,
                     scrollWheelZoom: true,
                     attributionControl: true,
-                }).setView(center, 14);
+                }).setView(initialCenter.current, 14);
                 map.current = instance;
                 instance.on("dragend", () => { const point=instance.getCenter(),bounds=instance.getBounds(),wrap=(n:number)=>((n+180)%360+360)%360-180,round=(n:number)=>Math.round(n*100)/100; moveRef.current?.({lat:round(point.lat),lng:round(point.lng),west:bounds.getEast()-bounds.getWest()>=360?-180:round(wrap(bounds.getWest())),east:bounds.getEast()-bounds.getWest()>=360?180:round(wrap(bounds.getEast())),south:round(Math.max(-90,bounds.getSouth())),north:round(Math.min(90,bounds.getNorth()))}); });
                 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -103,7 +104,7 @@ export default function LocalMap({
                 instance.setView(target, 14, { animate: false });
             else instance.flyTo(target, 14, { duration: 0.7 });
         }
-    }, [center[0], center[1], ready, hasProfiles]);
+    }, [center, ready, hasProfiles]);
     useEffect(() => {
         if (!ready || !markers.current) return;
         let stopped = false;
@@ -228,7 +229,7 @@ export default function LocalMap({
         return () => {
             stopped = true;
         };
-    }, [profiles, selected, ready, works, center[0], center[1], t, examples, exampleMode]);
+    }, [profiles, selected, ready, works, center, t, examples, exampleMode]);
     return (
         <div className="map-shell">
             <div

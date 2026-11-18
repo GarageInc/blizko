@@ -55,7 +55,7 @@ const ru = {
     today: "Готов обсудить заказ",
     busy: "По договорённости",
     direct: "Без посредников",
-    demo: "Демонстрация",
+    demo: "Примеры",
     demoNotice:
         "Примеры профилей и отзывов. Это не реальные предложения услуг.",
     demoSwitch: "Показать примеры",
@@ -276,7 +276,7 @@ const en: Dictionary = {
     today: "Open to enquiries",
     busy: "By arrangement",
     direct: "No middleman",
-    demo: "Demo",
+    demo: "Examples",
     demoNotice:
         "Example profiles and reviews. These are not real service offers.",
     demoSwitch: "Show examples",
@@ -498,7 +498,7 @@ const de: Dictionary = {
     today: "Für Anfragen offen",
     busy: "Nach Absprache",
     direct: "Ohne Vermittler",
-    demo: "Demo",
+    demo: "Beispiele",
     demoNotice:
         "Beispielprofile und Bewertungen. Keine echten Dienstleistungsangebote.",
     demoSwitch: "Beispiele zeigen",

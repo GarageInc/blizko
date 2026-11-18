@@ -14,13 +14,13 @@ export default function MobileInstall({ lang }: { lang: Lang }) {
     const [ios, setIos] = useState(false);
     const [message, setMessage] = useState<"accepted" | "failed" | null>(null);
     useEffect(() => {
-        setIos(/iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
         const dismissHelp = () => setHelp(false);
         window.addEventListener("popstate", dismissHelp);
         return () => window.removeEventListener("popstate", dismissHelp);
     }, []);
     if (state === "installed") return null;
     async function install() {
+        setIos(/iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
         setMessage(null);
         if (state !== "available") { setHelp(true); return; }
         const outcome = await installController.install();

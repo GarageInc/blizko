@@ -1,7 +1,9 @@
+import {localQaConsent} from './http-qa.mjs';
 // Real local Worker/D1/R2 contract smoke. Never creates production data.
 import assert from 'node:assert/strict';
 const origin=process.argv[2]||'http://127.0.0.1:5192';if(!['localhost','127.0.0.1','[::1]'].includes(new URL(origin).hostname))throw new Error('Loopback required');
-async function api(path,method='GET',body,cookie){const response=await fetch(`${origin}/api/${path}`,{method,headers:{Origin:origin,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});return {status:response.status,data:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};}
+const qaConsent=await localQaConsent(origin);
+async function api(path,method='GET',body,cookie){if(body&&((path==='tasks'&&method==='POST')||(path==='profile'&&method==='PATCH')||(path==='profile/publication'&&body.published===true)))body={...qaConsent,...body};const response=await fetch(`${origin}/api/${path}`,{method,headers:{Origin:origin,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});return {status:response.status,data:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};}
 assert.equal((await api('auth/providers')).data.demoAvailable,true);
 const c=await api('auth/demo','POST',{role:'customer'}),p=await api('auth/demo','POST',{role:'pro'});const customer=c.cookie,pro=p.cookie,proId=p.data.user.id;
 assert.equal((await api('profile','PATCH',{name:'Local pilot QA',category:'plumbing',bio:'Local-only pilot reliability test professional profile.',priceFrom:100,lat:55.75,lng:37.61,area:'Local QA',available:true,serviceRadiusKm:7},pro)).status,200);
@@ -15,7 +17,7 @@ const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 async function photo(){const r=await fetch(`${origin}/api/tasks/${taskId}/photos`,{method:'POST',headers:{Origin:origin,Cookie:customer,'Content-Type':'image/png','X-File-Name':'problem.png','X-Client-Id':photoKey},body:bytes});assert.ok(r.ok);return (await r.json()).photo;}
 const uploaded=await photo();assert.equal((await photo()).id,uploaded.id);assert.equal((await api(`tasks/${taskId}/photos`,'GET',undefined,pro)).data.photos.length,1);
 const download=await fetch(origin+uploaded.url,{headers:{Cookie:pro}});assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),bytes);assert.equal((await fetch(origin+uploaded.url)).status,401);
-assert.equal((await api(`tasks/${taskId}/bids`,'POST',{message:'I can do this work on the planned shared visit'},pro)).status,201);
+assert.equal((await api(`tasks/${taskId}/bids`,'POST',{message:'I can do this work on the planned shared visit',expectedTaskRevision:created.data.task.revision},pro)).status,201);
 const path=`chats/${taskId}/${proId}`;const quoteInput={clientId:crypto.randomUUID(),labor:1200,materials:100,travel:500,scope:'Install tap and test for leaks',appointmentAt:start};
 const a=await api(`${path}/quotes`,'POST',quoteInput,pro);assert.equal(a.status,201);assert.equal((await api(`${path}/quotes`,'POST',quoteInput,pro)).data.quote.id,a.data.quote.id);
 const notifications=(await api('notifications','GET',undefined,customer)).data;assert.ok(notifications.notifications.some(e=>e.kind==='quote'&&e.taskId===taskId));

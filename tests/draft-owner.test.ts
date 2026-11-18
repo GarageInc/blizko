@@ -27,3 +27,23 @@ test('autosave and unmount cannot transfer stale text to a different cookie acco
         assert.equal(missing.status,409);
     }finally{harness?.unmount();f.sqlite.close();}
 });
+
+
+test('committed owner switch never flushes the new owner text under the old owner header',async()=>{
+    const writes:{owner:string|null;draft:unknown}[]=[];
+    const api=async(_path:string,options?:RequestInit)=>{
+        if(options?.method==='POST')writes.push({owner:new Headers(options.headers).get('X-Draft-Owner'),draft:JSON.parse(String(options.body)).draft});
+        return {draft:null,revision:0};
+    };
+    const harness=componentHarness('../lib/client/use-server-draft.ts',{'./api':{api,ApiError}},{document:{addEventListener(){},removeEventListener(){}}});
+    try {
+        harness.call('useServerDraft','owner-a','chat',{body:'A'},()=>{},true);
+        await new Promise(setImmediate);
+        harness.call('useServerDraft','owner-b','chat',{body:'Private B'},()=>{},true);
+        await new Promise(setImmediate);
+        harness.unmount();
+        await new Promise(setImmediate);
+        assert.ok(writes.some(write=>write.owner==='owner-b'));
+        assert.equal(writes.some(write=>write.owner==='owner-a'&&JSON.stringify(write.draft).includes('Private B')),false);
+    } finally {harness.unmount();}
+});
