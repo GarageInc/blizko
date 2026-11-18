@@ -1,4 +1,4 @@
-import {operation,eventDefinitions,failureReason,type AnalyticsConfig,type EventInput,type EventName,type EventProperties,type Journey,type Outcome} from './contract.ts';
+import {operation,eventDefinitions,failureReason,reasons,type AnalyticsConfig,type EventInput,type EventName,type EventProperties,type Journey,type Outcome} from './contract.ts';
 export interface Context {language:'ru'|'en'|'de';device_class:'desktop'|'mobile'|'native_ios'|'native_android'}
 export interface Trace {headers:Record<string,string>;action_id:string;event:EventName;generation:number;started:number;key:string}
 interface Options {request:(path:string,init:RequestInit)=>Promise<Response>;id?:()=>string;now?:()=>number;monotonic?:()=>number}
@@ -31,10 +31,10 @@ export function createTracker(options:Options){
         journey.lastActivity=monotonic();armIdle();
         const entry:EventInput={schema_version:1,event_id:id(),journey_id:journey.id,sequence:++journey.sequence,occurred_at:new Date(now()).toISOString(),event,outcome};
         // Explicit projection prevents accidental forwarding of a component's props.
-        if(properties.reason!==undefined)entry.reason=properties.reason;
-        if(properties.action_id!==undefined)entry.action_id=properties.action_id;
-        if(properties.category!==undefined)entry.category=properties.category;
-        if(properties.result_bucket!==undefined)entry.result_bucket=properties.result_bucket;
+        if(properties.reason!==undefined&&reasons.includes(properties.reason))entry.reason=properties.reason;
+        if(typeof properties.action_id==='string'&&/^[0-9a-f-]{36}$/i.test(properties.action_id))entry.action_id=properties.action_id;
+        if(properties.category!==undefined&&['plumbing','electrical','handyman'].includes(properties.category))entry.category=properties.category;
+        if(properties.result_bucket!==undefined&&['0','1-5','6-20','21+'].includes(properties.result_bucket))entry.result_bucket=properties.result_bucket;
         if(properties.duration_ms!==undefined&&Number.isFinite(properties.duration_ms))entry.duration_ms=Math.min(idleLimit,Math.max(0,Math.round(properties.duration_ms/100)*100));
         queue.push(entry);queue=queue.slice(-40);schedule();
     }

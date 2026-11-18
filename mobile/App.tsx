@@ -265,7 +265,7 @@ function Account({
   }, []);
   const tracking=useSyncExternalStore(nativeAnalytics.subscribe,nativeAnalytics.isActive);
   const signInUnavailable=!user&&!!providers.data&&!providers.data.providers.some(p=>p.available);
-  useEffect(()=>{if(tracking&&!user)nativeAnalytics.emit('sign_in_prompt','succeeded');},[user?.id,tracking]);
+  useEffect(()=>{if(tracking&&!user)nativeAnalytics.emit('sign_in_prompt','succeeded');},[user,tracking]);
   useEffect(()=>{if(tracking&&signInUnavailable)nativeAnalytics.emit('sign_in','unavailable',{reason:'not_available'});},[signInUnavailable,tracking]);
   const deletion = useData<{ status: string }>(
     receipt ? `/account/deletion/${encodeURIComponent(receipt)}` : null,

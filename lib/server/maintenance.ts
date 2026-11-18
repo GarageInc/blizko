@@ -1,9 +1,10 @@
 import {cleanupPortfolio} from "./portfolio.ts";
+import {cleanupAnalytics} from "./analytics.ts";
 import {maintainAccountDeletions} from "./account-deletion.ts";
 import { cleanupPendingTaskPhotos } from './task-photos.ts';
 import { deliverNotifications } from './notifications.ts';
 export async function runMaintenance(env:Cloudflare.Env){
-    if(!env.DB)return {removed:0,delivered:0};const db=env.DB;let removed=0;await cleanupPortfolio(env);
+    if(!env.DB)return {removed:0,delivered:0};const db=env.DB;let removed=0;await cleanupPortfolio(env);await cleanupAnalytics(env);
     if(env.BUCKET){
         removed+=await cleanupPendingTaskPhotos(env);
         const pending=(await db.prepare('SELECT id,object_key AS objectKey FROM attachments WHERE message_id IS NULL AND created_at<? LIMIT 100').bind(new Date(Date.now()-86400_000).toISOString()).all<{id:string;objectKey:string}>()).results;

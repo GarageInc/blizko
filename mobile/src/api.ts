@@ -1,6 +1,8 @@
 import * as SecureStore from "expo-secure-store";
 import * as Crypto from "expo-crypto";
 import * as Browser from "expo-web-browser";
+import {origin} from './config';
+import {nativeAnalytics} from './analytics';
 import type { User } from "../../lib/server/contracts";
 export type {
   User,
@@ -9,8 +11,6 @@ export type {
   Bid,
   Review,
 } from "../../lib/server/contracts";
-import {origin} from './config';
-import {nativeAnalytics} from './analytics';
 export {origin} from './config';
 type Session = {
   accessToken: string;

@@ -1,4 +1,5 @@
 import {handleMobileAuth,revokeMobileBearer} from "./mobile-auth.ts";
+import {handleAnalytics,recordAnalyticsSafely} from "./analytics.ts";
 import {handlePortfolio} from "./portfolio.ts";
 import {pagination,viewport,type PageOrder} from "./pagination.ts";
 import {handleAccountDeletion} from "./account-deletion.ts";
@@ -64,6 +65,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     const url = new URL(request.url); const path = url.pathname.replace(/^\/api\/?/, "").replace(/\/$/, ""); const method = request.method;
     if (!["GET", "POST", "PATCH", "DELETE"].includes(method)) throw new ApiError("METHOD_NOT_ALLOWED", 405);
     if (method !== "GET") assertSameOrigin(request);
+    if(path.startsWith('analytics/')&&!path.startsWith('analytics/admin/'))return (await handleAnalytics(request,env,null,path))!;
     if (path === "auth/providers" && method === "GET") return json({ providers: providers(env, request, development), demoAvailable: isLocalDevelopment(request, development), chatgptAvailable: env.RUNTIME_KIND!=="node"&&((legalReadiness(env).ready&&env.SITES_AUTH_ENABLED === "true") || isLocalDevelopment(request, development)) });
     if(path === "locations") return handleLocations(request);
     if(path==='legal/config')return (await handleLegalApi(request,env,null,path))!;
@@ -95,6 +97,7 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
         const response=json({ok:true});response.headers.append('Set-Cookie',cookie(request,'blizko_session','',0));response.headers.append('Set-Cookie',cookie(request,deviceCookie,'',0));return response;
     }
     const user = await currentUser(request, env, development);
+    const analyticsResponse=await handleAnalytics(request,env,user,path);if(analyticsResponse)return analyticsResponse;
     const reorder=path.match(/^tasks\/([\w-]{1,128})\/reorder$/);
     if(reorder&&method==='GET'){
         const actor=requireUser(user);
@@ -504,9 +507,10 @@ async function dispatch(request: Request, env: Cloudflare.Env, development: bool
     }
     throw new ApiError("NOT_FOUND", 404);
 }
-export async function handleApi(request: Request, env: Cloudflare.Env, development = false): Promise<Response> {
+export async function handleApi(request: Request, env: Cloudflare.Env, development = false, recordFunnel=true): Promise<Response> {
     const requestId = crypto.randomUUID();
-    try { const response = await dispatch(request, env, development, requestId); response.headers.set("X-Request-Id", requestId); return response; }
+    let response:Response;
+    try { response = await dispatch(request, env, development, requestId); }
     catch (error) {
         const failure=error instanceof Error&&error.message.includes('ACCOUNT_NOT_ACTIVE')?new ApiError('ACCOUNT_NOT_ACTIVE',409):error;
         const known = failure instanceof ApiError; const code = known ? failure.code : "INTERNAL_ERROR"; const status = known ? failure.status : 500;
@@ -518,6 +522,11 @@ export async function handleApi(request: Request, env: Cloudflare.Env, developme
             const errorClass=["TypeError","RangeError","SyntaxError","D1_ERROR","R2_ERROR"].includes(name)?name:"InternalError";
             console.error(JSON.stringify({operation,method:request.method,requestId,status,code,errorClass}));
         }
-        return json({ error: { code }, requestId }, status, { "X-Request-Id": requestId });
+        response=json({ error: { code }, requestId }, status, { "X-Request-Id": requestId });
     }
+    response.headers.set('X-Request-Id',requestId);
+    response.headers.set('X-Blizko-Response-At',new Date().toISOString());
+    // Direct consumers/tests await recording. Production routes defer it until after response.
+    if(recordFunnel)await recordAnalyticsSafely(request,response,env);
+    return response;
 }

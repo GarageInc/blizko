@@ -20,6 +20,7 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm run build:node
+      - run: node --experimental-strip-types scripts/smoke-analytics.mjs
       - run: npm run typecheck
       # Exercise Next → Vinext as well as Vinext → Next type generation.
       - run: npm run build

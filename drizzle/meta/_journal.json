@@ -134,6 +134,13 @@
       "when": 1794939225641,
       "tag": "0018_wise_rocket_raccoon",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1795003877513,
+      "tag": "0019_sloppy_mac_gargan",
+      "breakpoints": true
     }
   ]
 }
