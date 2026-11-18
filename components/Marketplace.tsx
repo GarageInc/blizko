@@ -111,9 +111,9 @@ export default function Marketplace() {
     const [lang, setLang] = useState<Lang>("ru");
     const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
     const mobileWords = {
-        ru: { filters: "Фильтры", create: "Создать", profile: "Профиль", hideDemo: "Скрыть", demo: "Примеры для знакомства" },
-        en: { filters: "Filters", create: "Post", profile: "Profile", hideDemo: "Hide", demo: "Examples to explore" },
-        de: { filters: "Filter", create: "Erstellen", profile: "Profil", hideDemo: "Ausblenden", demo: "Beispiele zum Entdecken" },
+        ru: { filters: "Фильтры", create: "Создать", profile: "Профиль", hideDemo: "Скрыть", demo: "Знакомство с сервисом" },
+        en: { filters: "Filters", create: "Post", profile: "Profile", hideDemo: "Hide", demo: "Explore the service" },
+        de: { filters: "Filter", create: "Erstellen", profile: "Profil", hideDemo: "Ausblenden", demo: "Den Dienst entdecken" },
     }[lang];
     const t = dictionaries[lang];
     const growth=growthWords[lang];
@@ -1179,7 +1179,7 @@ export default function Marketplace() {
                         {examplesLoaded && !loadError && !profiles.length && <aside className="empty-real-results"><strong>{words.empty}</strong><button className="text-button" onClick={()=>requireAuth("create",undefined,null)}>{t.create}<Icon name="arrow" size={16}/></button></aside>}
                         {exampleMode && (
                             <aside className="example-catalog-notice" aria-label={examples.title}>
-                                <div><span className="example-badge">{examples.badge}</span><p>{examples.notice}</p></div>
+                                <div><p>{examples.notice}</p></div>
                             </aside>
                         )}
                         {!exampleMode && examplesLoaded && !loadError && !profiles.length && (
