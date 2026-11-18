@@ -3,7 +3,7 @@ export interface Context {language:'ru'|'en'|'de';device_class:'desktop'|'mobile
 export interface Trace {headers:Record<string,string>;action_id:string;event:EventName;generation:number;started:number;key:string}
 interface Options {request:(path:string,init:RequestInit)=>Promise<Response>;id?:()=>string;now?:()=>number;monotonic?:()=>number}
 const idleLimit=30*60_000;
-function detached(timer:ReturnType<typeof setTimeout>){if(typeof timer==='object'&&'unref' in timer)timer.unref();return timer;}
+function detached(timer:ReturnType<typeof setTimeout>){(timer as unknown as {unref?:()=>void}).unref?.();return timer;}
 export function createTracker(options:Options){
     const id=options.id??(()=>crypto.randomUUID()),now=options.now??Date.now,monotonic=options.monotonic??(()=>performance.now());
     let generation=0,identity:string|null|undefined,context:Context={language:'ru',device_class:'desktop'};
