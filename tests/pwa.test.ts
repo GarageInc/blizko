@@ -83,14 +83,22 @@ test("offline fallback intercepts navigations only; API/auth and writes stay unt
 test('push click messages an existing app without reloading; missing receiver opens a separate window',async()=>{
     for(const acknowledge of [true,false]){
         const handlers:Partial<WorkerHandlers>={};let focused=0,opened=0,posted=0;
+        let deadline:(()=>void)|undefined;
+        // Control delivery/deadline explicitly; a 30ms wall-clock timer races
+        // Node's MessageChannel under a parallel build or a resumed laptop.
+        class TestChannel {
+            port1={onmessage:undefined as ((event:{data:unknown})=>void)|undefined,close(){}};
+            port2={postMessage:(data:unknown)=>this.port1.onmessage?.({data}),close(){}};
+        }
         runInNewContext(readFileSync(new URL('../public/sw.js',import.meta.url),'utf8'),{
-            self:{location:{origin:'https://blizko.test'},addEventListener:captureHandlers(handlers)},URL,MessageChannel,
-            setTimeout:(fn:()=>void)=>setTimeout(fn,30),clearTimeout,
+            self:{location:{origin:'https://blizko.test'},addEventListener:captureHandlers(handlers)},URL,MessageChannel:TestChannel,
+            setTimeout:(fn:()=>void)=>{deadline=fn;return 1;},clearTimeout:()=>{deadline=undefined;},
             clients:{matchAll:async()=>[{url:'https://blizko.test/',visibilityState:'visible',navigate:()=>{throw new Error('must preserve editing client');},focus:async()=>{focused++;},postMessage:(data:{type:string;path:string},ports:MessagePort[])=>{posted++;assert.equal(data.type,'BLIZKO_OPEN_TASK');if(acknowledge)ports[0].postMessage({handled:true});}}],openWindow:async()=>{opened++;}}
         });
         let pending:Promise<unknown>|undefined;
         assert.ok(handlers.notificationclick);
-        handlers.notificationclick({notification:{data:{url:'/?tab=mine&task=task123'},close(){}},waitUntil:(p:Promise<unknown>)=>{pending=p;}});await pending;
+        handlers.notificationclick({notification:{data:{url:'/?tab=mine&task=task123'},close(){}},waitUntil:(p:Promise<unknown>)=>{pending=p;}});
+        await Promise.resolve();if(!acknowledge){assert.ok(deadline);deadline();}await pending;
         assert.equal(posted,1);assert.equal(focused,acknowledge?1:0);assert.equal(opened,acknowledge?0:1);
     }
 });
